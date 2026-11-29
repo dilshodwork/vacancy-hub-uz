@@ -56,7 +56,7 @@ where it matters.
 ## How it works
 
 ```mermaid
-flowchart LR
+flowchart TD
     A[Public Telegram channels<br/>t.me/s/&lt;channel&gt;] --> B[Collector<br/>every 2 min]
     H[Employer via bot form] --> M
     B --> C[Prefilter<br/>free, no AI]
