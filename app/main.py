@@ -84,6 +84,7 @@ async def run(s: Settings):
                  "moderatsiya" if s.moderation else "avtomatik", llm.provider, llm.model, len(db.active_sources()),
                  f" + hh.uz (area {s.hh_area})" if s.hh_enabled else "")
         await check_permissions(app.bot, s, me.id)
+        await owner.set_admin_commands(app.bot, list(s.admin_ids))
         await app.start()
         assert app.updater is not None
         # chat_member: obunachilar qo'shilishi/chiqishi (hisobot uchun); u default ro'yxatda yo'q

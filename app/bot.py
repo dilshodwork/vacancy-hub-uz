@@ -6,12 +6,12 @@ import httpx
 from telegram import ChatMemberUpdated, LinkPreviewOptions, Update
 from telegram.constants import ParseMode
 from telegram.ext import (Application, CallbackQueryHandler, ChatMemberHandler, CommandHandler, ContextTypes,
-                          MessageHandler, filters)
+                          MessageHandler, TypeHandler, filters)
 
 from app.config import Settings
 from app.db import Database
 from app.publisher import apply_moderation, moderation_copies, retract_detail
-from app import closing, owner, reports, sources_admin
+from app import closing, newusers, owner, reports, sources_admin
 from app.bot_public import Public, notify_rejected
 from app import submit as sb
 
@@ -98,6 +98,7 @@ def build_application(s: Settings, db: Database) -> Application:
                 + "\n/daily, /weekly, /monthly: hisobotni hozir ko'rish"
                 + "\n/yopish: ish beruvchi so'rovi bilan vakansiyani o'chirish"
                 + "\n/manbalar: manba kanallarni ko'rish, qo'shish va o'chirish"
+                + "\n/yangilar: botga yangi foydalanuvchi kelganda xabar (yoqish/o'chirish)"
                 + "\n/joylash: o'zingiz vakansiya joylash (foydalanuvchilar ko'radigan forma)")
         await msg.reply_text(text, reply_markup=sb.main_menu())
         if ctx.args and ctx.args[0] == "post":
@@ -321,6 +322,46 @@ def build_application(s: Settings, db: Database) -> Application:
         if cm is not None:
             record_member_event(db, s, cm)
 
+    async def track_new_user(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+        try:
+            await newusers.track(ctx.bot, db, s, admins, update)
+        except Exception:   # xabar yuborilmasa ham asosiy ishlov davom etsin
+            log.exception("Yangi foydalanuvchini qayd qilib bo'lmadi")
+
+    async def newusers_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+        u, msg = update.effective_user, update.effective_message
+        if not u or not msg or u.id not in admins:
+            return
+        on = newusers.is_on(db, s, u.id)
+        await msg.reply_text(newusers.status_text(on), parse_mode=ParseMode.HTML,
+                             reply_markup=newusers.toggle_keyboard(on))
+
+    async def on_newusers_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+        q = update.callback_query
+        if not q or not q.data:
+            return
+        if q.from_user.id not in admins:
+            await q.answer("Sizda ruxsat yo'q", show_alert=True)
+            return
+        on = q.data == "nu:on"
+        newusers.set_on(db, s, q.from_user.id, on)
+        log.info("Yangi foydalanuvchi xabari %s: %s", "yoqildi" if on else "o'chirildi", q.from_user.full_name)
+        await q.answer("Yoqildi" if on else "O'chirildi")
+        m = q.message
+        try:
+            if m is not None and (getattr(m, "text", None) or "").startswith("👤"):
+                # yangi foydalanuvchi xabarining o'zi: matn qoladi, faqat tugma almashadi
+                await q.edit_message_reply_markup(reply_markup=newusers.toggle_keyboard(on))
+            else:
+                await q.edit_message_text(newusers.status_text(on), parse_mode=ParseMode.HTML,
+                                          reply_markup=newusers.toggle_keyboard(on))
+        except Exception:
+            pass
+
+    # group -1: boshqa ishlovchilardan oldin, har bir shaxsiy chat update'ida yangi odamni tekshiradi
+    app.add_handler(TypeHandler(Update, track_new_user), group=-1)
+    app.add_handler(CommandHandler("yangilar", newusers_cmd))
+    app.add_handler(CallbackQueryHandler(on_newusers_button, pattern=r"^nu:(on|off)$"))
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler(["daily", "weekly", "monthly"], report_preview))
     app.add_handler(ChatMemberHandler(on_member, ChatMemberHandler.CHAT_MEMBER))

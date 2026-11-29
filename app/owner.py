@@ -29,7 +29,8 @@ ADMIN_COMMANDS = [("start", "Bot holati"), ("manbalar", "Manba kanallar: qo'shis
                   ("obuna", "Vakansiya obunasi"), ("joylash", "Vakansiya joylash (forma)"),
                   ("yopish", "Vakansiyani o'chirish (ish beruvchi so'rovi)"), ("stats", "Oxirgi 24 soat statistikasi"),
                   ("daily", "Kunlik hisobot (hozirgacha)"), ("weekly", "Haftalik hisobot (hozirgacha)"),
-                  ("monthly", "Oylik hisobot (hozirgacha)"), ("mening", "Mening vakansiyalarim")]
+                  ("monthly", "Oylik hisobot (hozirgacha)"), ("mening", "Mening vakansiyalarim"),
+                  ("yangilar", "Yangi foydalanuvchi xabari: yoqish/o'chirish")]
 
 
 def extra_admins(db: Database) -> list[int]:
@@ -37,6 +38,15 @@ def extra_admins(db: Database) -> list[int]:
         return [int(x) for x in json.loads(db.get_meta("extra_admin_ids") or "[]")]
     except (ValueError, TypeError):
         return []
+
+
+async def set_admin_commands(bot, ids):
+    """Adminlarning buyruqlar menyusini yangilaydi (ishga tushganda; yangi buyruq qo'shilsa ham ko'rinadi)."""
+    for uid in ids:
+        try:
+            await bot.set_my_commands([BotCommand(c, d) for c, d in ADMIN_COMMANDS], scope=BotCommandScopeChat(uid))
+        except TelegramError as e:   # admin hali /start bosmagan bo'lishi mumkin
+            log.warning("Admin %s uchun buyruqlar o'rnatilmadi: %s", uid, e)
 
 
 def apply_admin(s: Settings, admins: set[int], uid: int):

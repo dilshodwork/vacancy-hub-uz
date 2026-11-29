@@ -484,6 +484,11 @@ class Database:
         return self.conn.execute(f"SELECT COUNT(*) FROM users WHERE started_at>=? AND started_at<? "
                                  f"AND user_id NOT IN ({q})", (start, end, *exclude)).fetchone()[0]
 
+    def count_users(self, exclude: tuple[int, ...] = ()) -> int:
+        # NOT IN (NULL) hech narsani qaytarmaydi, shuning uchun bo'sh ro'yxatda shartsiz sanaladi
+        where = f" WHERE user_id NOT IN ({','.join('?' * len(exclude))})" if exclude else ""
+        return self.conn.execute("SELECT COUNT(*) FROM users" + where, tuple(exclude)).fetchone()[0]
+
     def get_draft(self, user_id: int) -> dict | None:
         r = self.conn.execute("SELECT * FROM drafts WHERE user_id=?", (user_id,)).fetchone()
         if not r:
