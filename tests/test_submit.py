@@ -223,6 +223,22 @@ async def test_full_flow_start_to_published(db):
     assert reports.compute(db, s, 0, 9e12)["new_users"] == 1
 
 
+async def test_auto_mode_still_moderates_direct_submissions(db):
+    """MODERATION=false: kanallardan kelganlar o'zi chiqadi, lekin foydalanuvchi e'loni tasdiqsiz chiqmaydi."""
+    s, u = S(moderation=False), user()
+    d = {"title": "Sotuv menejeri", "company": "Baland", "category": "sales", "contacts": "+998901000001"}
+    vid = sb.submit(db, s, u, d)
+    assert db.get_vacancy(vid).status == "pending_moderation"
+    bot = FakeBot()
+    await publish_due(bot, db, s)
+    assert CH not in [c for c, *_ in bot.sent]                 # tasdiqsiz kanalga chiqmadi
+    await send_moderation_due(bot, db, s)
+    assert any("mod:ok:%d" % vid in buttons(kb) for *_, kb in bot.sent)
+    apply_moderation(db, vid, True, "Diyorbek")
+    await publish_due(bot, db, s)
+    assert [c for c, *_ in bot.sent].count(CH) == 1
+
+
 async def test_contact_required_before_preview(db):
     s, log, u = S(), [], user()
     pub = Public(s, db, set())

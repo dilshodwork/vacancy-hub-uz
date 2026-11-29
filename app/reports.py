@@ -380,8 +380,8 @@ def render(p: Period, m: dict, prev: dict | None, subs: dict, views: dict[int, i
         L.append(f"Guruhga joylandi: <b>{m['group']}</b>")
     else:
         L.append(f"Guruhda o'z bo'limlariga: <b>{m['group']}</b>")
-    if s.moderation:
-        mod = m["moderation"]
+    mod = m["moderation"]
+    if s.moderation or m["pending"] or mod.get("approved") or mod.get("rejected"):
         line = f"Moderatsiya: {mod['approved']} tasdiqlandi, {mod['rejected']} rad etildi"
         line += f", hozir {m['pending']} ta kutmoqda" if m["pending"] else ", navbat bo'sh"
         L.append(line)

@@ -104,7 +104,8 @@ async def run(s: Settings):
             return bool(items)
 
         async def moderation_sender():
-            return bool(await send_moderation_due(app.bot, db, s)) if s.moderation else False
+            # MODERATION=false bo'lsa ham ishlaydi: foydalanuvchi o'zi yuborgan e'lonlar doim tasdiqdan o'tadi
+            return bool(await send_moderation_due(app.bot, db, s))
 
         async def publisher():
             return bool(await publish_due(app.bot, db, s))

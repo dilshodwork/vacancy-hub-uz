@@ -88,7 +88,8 @@ def build_application(s: Settings, db: Database) -> Application:
             await public.start(update, ctx)
             return
         db.touch_user(u.id, u.first_name, u.username)
-        mode = "moderatsiya (har vakansiyani siz tasdiqlaysiz)" if s.moderation else "avtomatik"
+        mode = ("moderatsiya (har vakansiyani siz tasdiqlaysiz)" if s.moderation
+                else "avtomatik (foydalanuvchi o'zi yuborgan e'lonlar tasdiq bilan)")
         text = (f"Salom, {u.first_name}! Bot ishlayapti.\n\n"
                 f"Rejim: {mode}\nAI: {s.llm_provider} / {s.llm_model}\n"
                 f"Manbalar ({len(db.active_sources())}): " + ", ".join("@" + c for c in db.active_sources())
