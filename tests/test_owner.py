@@ -63,7 +63,7 @@ async def test_owner_claimed_once_and_promoted(db):
     assert db.get_meta("owner_id") == "77" and 77 in admins
     assert 77 in s.admin_ids and 77 in s.report_chat_ids and 77 in s.alert_chat_ids and 77 in s.moderation_chat_ids
     assert set(bot.promoted) == {("-1001", 77), ("-1002", 77)} and bot.commands == [77]
-    assert any(c == 77 and "admini sifatida" in t for c, t in bot.sent)
+    assert any(c == 77 and "Tabriklayman, Diyorbek! Siz Vacancy Hub UZ admini bo'ldingiz" in t for c, t in bot.sent)
     assert any(c == 1 and "<code>77</code>" in t for c, t in bot.sent)
     assert db.get_meta("promote_pending") is None
     # ikkinchi marta yoki boshqa odam shu username bilan: hech narsa bo'lmaydi
@@ -101,7 +101,9 @@ async def test_no_promote_right_then_retry(db):
     assert not await owner.retry_promotion(bot, db, s, now=t0 + 800)  # 10 daqiqa o'tmadi
     assert await owner.retry_promotion(bot, db, s, now=t0 + 1400)
     assert db.get_meta("promote_pending") is None and len(bot.promoted) == 2
-    assert any("Diyorbek endi kanal va guruhda ham admin" in t for _, t in bot.sent)
+    assert any(c == 77 and "Tabriklayman" in t and "kanali va guruhida" in t for c, t in bot.sent)
+    assert any(c == 1 and "Diyorbek endi kanal va guruhda ham admin" in t for c, t in bot.sent)
+    assert not any(c == 77 and "Diyorbek endi" in t for c, t in bot.sent)
 
 
 async def test_retry_gives_up_after_7_days(db):

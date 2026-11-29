@@ -124,13 +124,17 @@ async def claim(bot, db: Database, s: Settings, user, admins: set[int], now: flo
     if any(v == "a'zo emas" for v in res.values()):
         join = (f"\n\nKanal va guruhda admin qilishim uchun avval ikkalasiga a'zo bo'ling: @{s.channel_username} va "
                 "guruh. A'zo bo'lganingizdan keyin o'zim admin qilaman.")
-    text = (f"Assalomu alaykum, {name}! 👋\n\n<b>Siz Vacancy Hub UZ admini sifatida ro'yxatga olindingiz.</b>\n\n"
-            "Endi sizga keladi:\n"
+    head = (f"🎉 <b>Tabriklayman, {name}! Siz Vacancy Hub UZ admini bo'ldingiz.</b>\n\n"
+            "Kanal, guruh va botda adminsiz.\n\n" if not pending else
+            f"🎉 <b>Tabriklayman, {name}! Siz Vacancy Hub UZ botida admin bo'ldingiz.</b>\n\n")
+    text = (head + "Endi sizga keladi:\n"
             "• yangi vakansiyalar moderatsiyasi (✅ Joylash / ❌ Rad etish)\n"
             "• kunlik, haftalik va oylik hisobotlar\n"
             "• bot to'xtasa yoki xato bersa ogohlantirish\n\n"
             "Asosiy buyruqlar menyuda: /manbalar (manba kanallar), /yopish (vakansiyani o'chirish), "
-            "/daily, /weekly, /monthly (hisobotlar).\n\n" + _status(res) + join)
+            "/daily, /weekly, /monthly (hisobotlar).")
+    if pending:
+        text += "\n\n" + _status(res) + join
     try:
         await bot.send_message(uid, text, parse_mode="HTML")
     except TelegramError as e:
@@ -165,10 +169,15 @@ async def retry_promotion(bot, db: Database, s: Settings, now: float | None = No
     res = await promote_everywhere(bot, s, int(owner))
     if all(v == "ok" for v in res.values()):
         db.conn.execute("DELETE FROM meta WHERE key='promote_pending'")
-        msg = f"✅ {db.get_meta('owner_name') or 'Egasi'} endi kanal va guruhda ham admin."
-        for a in set(s.admin_ids):
+        name = db.get_meta("owner_name") or "Egasi"
+        try:
+            await bot.send_message(int(owner), f"🎉 <b>Tabriklayman, {name}! Siz endi Vacancy Hub UZ kanali va guruhida "
+                                   "ham adminsiz.</b>", parse_mode="HTML")
+        except TelegramError as e:
+            log.warning("Egasiga tabrik yuborilmadi: %s", e)
+        for a in set(s.admin_ids) - {int(owner)}:
             try:
-                await bot.send_message(a, msg)
+                await bot.send_message(a, f"✅ {name} endi kanal va guruhda ham admin.")
             except TelegramError:
                 pass
         return True
