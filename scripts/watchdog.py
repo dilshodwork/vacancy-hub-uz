@@ -44,7 +44,22 @@ def read_env() -> dict:
 
 def recipients(env: dict) -> list[str]:
     raw = env.get("ALERT_CHAT_IDS") or env.get("ADMIN_IDS") or ""
-    return [x.strip() for x in raw.split(",") if x.strip()]
+    ids = [x.strip() for x in raw.split(",") if x.strip()]
+    for extra in extra_admins():          # bot orqali qo'shilgan admin (egasi)
+        if extra not in ids:
+            ids.append(extra)
+    return ids
+
+
+def extra_admins() -> list[str]:
+    try:
+        import sqlite3
+        con = sqlite3.connect(f"file:{os.path.join(ROOT, 'data', 'bot.db')}?mode=ro", uri=True, timeout=5)
+        row = con.execute("SELECT value FROM meta WHERE key='extra_admin_ids'").fetchone()
+        con.close()
+        return [str(int(x)) for x in json.loads(row[0])] if row else []
+    except Exception:
+        return []
 
 
 def send(env: dict, text: str) -> int:

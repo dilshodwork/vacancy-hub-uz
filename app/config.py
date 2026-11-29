@@ -67,6 +67,8 @@ class Settings:
     reports_enabled: bool = True
     report_chat_ids: list[int] = field(default_factory=list)   # bo'sh = ADMIN_IDS
     alert_chat_ids: list[int] = field(default_factory=list)    # monitoring xabarlari; bo'sh = ADMIN_IDS
+    moderation_chat_ids: list[int] = field(default_factory=list)  # moderatsiya kartochkalari (ADMIN_CHAT_ID + egasi)
+    owner_username: str = ""            # egasi: birinchi /start da tanib, admin qilinadi (OWNER_USERNAME)
     daily_report_time: str = "17:30"
     weekly_report_time: str = "18:00"   # juma
     monthly_report_time: str = "18:30"  # oyning oxirgi kuni
@@ -179,6 +181,8 @@ def load_settings(*, need_telegram: bool = True, need_llm: bool = True, env_file
             s.promo_time = pt
         else:
             problems.append("PROMO_TIME SS:DD ko'rinishida bo'lishi kerak (masalan 10:00)")
+    s.owner_username = (e("OWNER_USERNAME") or "").strip().lstrip("@")
+    s.moderation_chat_ids = [s.admin_chat_id] if s.admin_chat_id else []
     su = (e("SUPPORT_USERNAME") or "").strip().lstrip("@")
     if su:
         s.support_username = su

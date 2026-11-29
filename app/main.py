@@ -16,7 +16,7 @@ from app.sources.hh_api import HHAuthError, HHClient, HHError, HHRateLimited
 from app.llm.base import make_client
 from app.pipeline import process_item
 from app.publisher import publish_due, send_moderation_due
-from app import alerts, health, promo, reports
+from app import alerts, health, owner, promo, reports
 from telegram import Update
 from app.sources.telegram_web import RateLimited, TelegramWebError, fetch_new_posts
 from app.textnorm import fingerprint
@@ -67,6 +67,7 @@ async def loop_forever(name: str, step, pause: float, stop: asyncio.Event):
 async def run(s: Settings):
     db = Database(s.db_path)
     db.seed_sources(s.source_channels)
+    owner.load_extra_admins(db, s, set())
     llm = make_client(s)
     app = build_application(s, db)
     stop = asyncio.Event()
@@ -127,6 +128,10 @@ async def run(s: Settings):
             await health.check(app.bot, db, s)
             return False
 
+        async def owner_promote():
+            await owner.retry_promotion(app.bot, db, s)
+            return False
+
         async def alerts_sender():
             n = await alerts.run_once(app.bot, db, s)
             db.prune_alert_log(time.time() - 30 * 86400)
@@ -169,6 +174,7 @@ async def run(s: Settings):
             asyncio.create_task(loop_forever("alerts", alerts_sender, 15, stop)),
             asyncio.create_task(loop_forever("heartbeat", heartbeat, 60, stop)),
             asyncio.create_task(loop_forever("health", health_check, 300, stop)),
+            asyncio.create_task(loop_forever("owner_promote", owner_promote, 60, stop)),
         ]
         if hh:
             tasks += [

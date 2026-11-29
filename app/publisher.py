@@ -220,35 +220,54 @@ async def retract_published(bot: Bot, s: Settings, v: VacancyRow) -> bool:
 
 
 async def send_moderation_due(bot: Bot, db: Database, s: Settings, now: float | None = None) -> int:
+    """Moderatsiya kartochkasini hamma moderatorga yuboradi (ADMIN_CHAT_ID va egasi).
+    moderation_msg = "chat:mid,chat:mid": tugma bosilganda qolgan nusxalardagi tugmalar ham olib tashlanadi."""
     n = 0
+    chats = s.moderation_chat_ids or ([s.admin_chat_id] if s.admin_chat_id else [])
     for v in db.vacancies_due("pending_moderation", unsent_moderation=True, limit=5, now=now):
         header = moderation_header(v)
         text = f"{header}\n\n{v.html}"
-        try:
-            if len(text) <= TG_LIMIT:
-                mid = await send_html(bot, s.admin_chat_id, text, reply_markup=moderation_keyboard(v.id, v.item_source == "direct"))
-            else:
-                await send_html(bot, s.admin_chat_id, header)
-                mid = await send_html(bot, s.admin_chat_id, v.html, reply_markup=moderation_keyboard(v.id, v.item_source == "direct"))
-            db.update_vacancy(v.id, moderation_msg=f"{s.admin_chat_id}:{mid}")
+        kb = moderation_keyboard(v.id, v.item_source == "direct")
+        sent, blocked, retry = [], 0, None
+        for chat in chats:
+            try:
+                if len(text) <= TG_LIMIT:
+                    mid = await send_html(bot, chat, text, reply_markup=kb)
+                else:
+                    await send_html(bot, chat, header)
+                    mid = await send_html(bot, chat, v.html, reply_markup=kb)
+                sent.append(f"{chat}:{mid}")
+            except Forbidden:
+                blocked += 1
+                log.error("Bot moderatorga yoza olmayapti (chat %s): u botga /start yozishi kerak", chat)
+            except BadRequest as e:
+                if "chat not found" in str(e).lower():
+                    blocked += 1
+                    log.error("Moderatsiya chati topilmadi (%s). U botga /start yozishi kerak.", chat)
+                else:
+                    log.error("Moderatsiya xabari yuborilmadi #%s (%s): %s", v.id, chat, e)
+                    retry = 120
+            except TelegramError as e:
+                log.warning("Moderatsiya xabari yuborilmadi #%s (%s): %s", v.id, chat, e)
+                retry = 60
+        if sent:
+            db.update_vacancy(v.id, moderation_msg=",".join(sent))
             n += 1
             await asyncio.sleep(1)
-        except Forbidden:
-            log.error("Bot HR'ga yoza olmayapti (chat %s). HR botga /start yozishi kerak. 10 daqiqadan keyin qayta urinaman.",
-                      s.admin_chat_id)
-            db.update_vacancy(v.id, next_attempt_at=time.time() + 600)
-            break
-        except BadRequest as e:
-            if "chat not found" in str(e).lower():
-                log.error("Moderatsiya chati topilmadi (%s). HR botga /start yozishi kerak.", s.admin_chat_id)
-                db.update_vacancy(v.id, next_attempt_at=time.time() + 600)
+        else:
+            db.update_vacancy(v.id, next_attempt_at=time.time() + (600 if blocked and not retry else retry or 600))
+            if blocked and not retry:
                 break
-            log.error("Moderatsiya xabari yuborilmadi #%s: %s", v.id, e)
-            db.update_vacancy(v.id, next_attempt_at=time.time() + 120)
-        except TelegramError as e:
-            log.warning("Moderatsiya xabari yuborilmadi #%s: %s", v.id, e)
-            db.update_vacancy(v.id, next_attempt_at=time.time() + 60)
     return n
+
+
+def moderation_copies(v_msg: str | None) -> list[tuple[str, int]]:
+    out = []
+    for part in (v_msg or "").split(","):
+        chat, _, mid = part.rpartition(":")
+        if chat and mid.isdigit():
+            out.append((chat, int(mid)))
+    return out
 
 
 def apply_moderation(db: Database, vac_id: int, approve: bool, admin_name: str) -> tuple[bool, str]:

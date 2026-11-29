@@ -10,8 +10,8 @@ from telegram.ext import (Application, CallbackQueryHandler, ChatMemberHandler, 
 
 from app.config import Settings
 from app.db import Database
-from app.publisher import apply_moderation, retract_detail
-from app import closing, reports, sources_admin
+from app.publisher import apply_moderation, moderation_copies, retract_detail
+from app import closing, owner, reports, sources_admin
 from app.bot_public import Public, notify_rejected
 from app import submit as sb
 
@@ -80,6 +80,10 @@ def build_application(s: Settings, db: Database) -> Application:
         u, msg = update.effective_user, update.effective_message
         if not msg:
             return
+        if u and u.id not in admins and await owner.claim(ctx.bot, db, s, u, admins):
+            db.touch_user(u.id, u.first_name, u.username)
+            await msg.reply_text("Menyu tayyor 👇", reply_markup=sb.main_menu())
+            return
         if not u or u.id not in admins:
             await public.start(update, ctx)
             return
@@ -113,6 +117,8 @@ def build_application(s: Settings, db: Database) -> Application:
 
     async def private_router(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         u, msg = update.effective_user, update.effective_message
+        if u and u.id not in admins and await owner.claim(ctx.bot, db, s, u, admins):
+            return
         if u and msg and u.id in admins and u.id in pending_source and msg.text and not msg.text.startswith("/"):
             if msg.text.strip() == sb.BTN_CANCEL:
                 pending_source.discard(u.id)
@@ -191,9 +197,9 @@ def build_application(s: Settings, db: Database) -> Application:
         changed, note = apply_moderation(db, int(vid), action == "ok", q.from_user.full_name)
         await q.answer(note if not changed else "Bajarildi")
         if changed and action in ("no", "ban"):
-            owner = db.submitter_of(int(vid))
-            if owner and action == "ban":
-                db.set_banned(owner)
+            submitter = db.submitter_of(int(vid))
+            if submitter and action == "ban":
+                db.set_banned(submitter)
                 note += ". Foydalanuvchi bloklandi"
             await notify_rejected(ctx.bot, db, int(vid), action == "ban", s.support_username)
         try:
@@ -203,6 +209,18 @@ def build_application(s: Settings, db: Database) -> Application:
                 await m.reply_text(note, reply_to_message_id=m.message_id)
         except Exception as e:  # xabar eski bo'lsa ham bot to'xtamasin
             log.warning("Moderatsiya xabarini yangilab bo'lmadi: %s", e)
+        # boshqa moderatorlardagi nusxalar: tugmalar olib tashlanadi, kim nima qilgani yoziladi
+        v = db.get_vacancy(int(vid))
+        here = (str(q.message.chat.id), q.message.message_id) if q.message else None
+        for chat, mid in moderation_copies(v.moderation_msg if v else None):
+            if (chat, mid) == here:
+                continue
+            try:
+                await ctx.bot.edit_message_reply_markup(chat_id=chat, message_id=mid, reply_markup=None)
+                if changed:
+                    await ctx.bot.send_message(chat, note, reply_to_message_id=mid)
+            except Exception as e:
+                log.debug("Moderatsiya nusxasi yangilanmadi (%s:%s): %s", chat, mid, e)
 
     async def report_preview(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         """/daily, /weekly, /monthly: joriy davr bo'yicha oraliq hisobot (bazaga yozilmaydi)."""
