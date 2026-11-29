@@ -76,7 +76,7 @@ async def promote_everywhere(bot, s: Settings, uid: int) -> dict[str, str]:
                 out[name] = "botda «Yangi admin qo'shish» huquqi yo'q"
                 continue
             rights = dict(can_manage_chat=True, can_delete_messages=True, can_invite_users=True,
-                          can_restrict_members=True, can_promote_members=True, can_change_info=True,
+                          can_restrict_members=True, can_promote_members=False, can_change_info=True,
                           can_manage_video_chats=True)
             if name == "kanal":
                 rights.update(can_post_messages=True, can_edit_messages=True)

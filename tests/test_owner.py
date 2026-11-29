@@ -43,7 +43,7 @@ class Bot:
         return NS(status="member")
 
     async def promote_chat_member(self, chat, uid, **rights):
-        assert rights["can_manage_chat"]
+        assert rights["can_manage_chat"] and rights["can_promote_members"] is False
         self.promoted.append((chat, uid))
 
     async def set_my_commands(self, cmds, scope=None):
