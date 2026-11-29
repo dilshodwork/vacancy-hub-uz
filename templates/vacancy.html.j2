@@ -1,0 +1,88 @@
+{#-
+  Vakansiya posti shabloni (Telegram HTML, TZ §8).
+  HR yoki dasturchi shu faylni kodga tegmasdan tahrirlashi mumkin.
+
+  Qoidalar:
+  - Foydalanuvchi ma'lumoti har doim `|esc` filtri bilan chiqariladi (& < > " ekranlanadi).
+  - Ma'lumot bo'lmasa qator chiqmaydi ({% if %} bilan).
+  - Bloklar orasida bitta bo'sh qator. Bo'sh blok qolsa, render.py ortiqcha
+    bo'sh qatorlarni o'zi birlashtiradi, shuning uchun bu yerda tashvishlanmang.
+
+  O'zgaruvchilar (render.py tayyorlaydi):
+    title, level_label, company, salary, location, landmark, map_url,
+    work_format, employment, schedule, experience,
+    requirements, responsibilities, conditions  (ro'yxatlar),
+    phones, telegram, emails  (vergul bilan birlashtirilgan satr yoki None),
+    apply_url, deadline, source_url (ko'rsatilmasa None), tags
+-#}
+💼 <b>{{ title|esc }}{% if level_label %} ({{ level_label|esc }}){% endif %}</b>
+
+{% if company %}
+🏢 <b>Kompaniya:</b> {{ company|esc }}
+{% endif %}
+{% if salary %}
+💰 <b>Oylik:</b> {{ salary|esc }}
+{% endif %}
+{% if location %}
+📍 <b>Manzil:</b> {{ location|esc }}
+{% endif %}
+{% if landmark %}
+🧭 <b>Mo'ljal:</b> {{ landmark|esc }}
+{% endif %}
+{% if map_url %}
+🗺 <a href="{{ map_url|esc }}">Xaritada ko'rish</a>
+{% endif %}
+{% if work_format %}
+🖥 <b>Format:</b> {{ work_format|esc }}
+{% endif %}
+{% if employment %}
+⏰ <b>Bandlik:</b> {{ employment|esc }}
+{% endif %}
+{% if schedule %}
+🕘 <b>Ish vaqti:</b> {{ schedule|esc }}
+{% endif %}
+{% if experience %}
+🎓 <b>Tajriba:</b> {{ experience|esc }}
+{% endif %}
+
+{% if requirements %}
+📌 <b>Talablar:</b>
+{% for item in requirements %}
+• {{ item|esc }}
+{% endfor %}
+{% endif %}
+
+{% if responsibilities %}
+📋 <b>Vazifalar:</b>
+{% for item in responsibilities %}
+• {{ item|esc }}
+{% endfor %}
+{% endif %}
+
+{% if conditions %}
+✅ <b>Sharoitlar:</b>
+{% for item in conditions %}
+• {{ item|esc }}
+{% endfor %}
+{% endif %}
+
+{% if phones %}
+📞 <b>Aloqa:</b> {{ phones|esc }}
+{% endif %}
+{% if telegram %}
+✈️ <b>Telegram:</b> {{ telegram|esc }}
+{% endif %}
+{% if emails %}
+📧 <b>Email:</b> {{ emails|esc }}
+{% endif %}
+{% if apply_url %}
+🔗 <a href="{{ apply_url|esc }}">Ariza topshirish</a>
+{% endif %}
+{% if deadline %}
+📅 <b>Muddat:</b> {{ deadline|esc }}
+{% endif %}
+{% if source_url %}
+🔎 <a href="{{ source_url|esc }}">Manba</a>
+{% endif %}
+
+{{ tags|esc }}

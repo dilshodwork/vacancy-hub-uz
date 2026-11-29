@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="640" viewBox="0 0 640 640">
+  <defs>
+    <radialGradient id="bg" cx="38%" cy="30%" r="85%">
+      <stop offset="0" stop-color="#123C6B"/>
+      <stop offset="0.55" stop-color="#0B2547"/>
+      <stop offset="1" stop-color="#06162C"/>
+    </radialGradient>
+    <linearGradient id="case" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#DCE8F2"/>
+    </linearGradient>
+  </defs>
+  <rect width="640" height="640" fill="url(#bg)"/>
+
+  <!-- orbit: sources flowing into the hub -->
+  <circle cx="320" cy="320" r="205" fill="none" stroke="#0099B5" stroke-opacity="0.35" stroke-width="3" stroke-dasharray="2 14" stroke-linecap="round"/>
+  <g stroke="#0099B5" stroke-opacity="0.55" stroke-width="4" stroke-linecap="round">
+    <line x1="320" y1="115" x2="320" y2="178"/>
+    <line x1="497.5" y1="217.5" x2="478" y2="240"/>
+    <line x1="497.5" y1="422.5" x2="478" y2="400"/>
+    <line x1="320" y1="525" x2="320" y2="462"/>
+    <line x1="142.5" y1="422.5" x2="162" y2="400"/>
+    <line x1="142.5" y1="217.5" x2="162" y2="240"/>
+  </g>
+  <g>
+    <circle cx="320" cy="115" r="17" fill="#1EB53A"/>
+    <circle cx="497.5" cy="217.5" r="13" fill="#0099B5"/>
+    <circle cx="497.5" cy="422.5" r="17" fill="#1EB53A"/>
+    <circle cx="320" cy="525" r="13" fill="#0099B5"/>
+    <circle cx="142.5" cy="422.5" r="17" fill="#1EB53A"/>
+    <circle cx="142.5" cy="217.5" r="13" fill="#0099B5"/>
+  </g>
+
+  <!-- briefcase -->
+  <path d="M270 232 v-22 a22 22 0 0 1 22 -22 h56 a22 22 0 0 1 22 22 v22" fill="none" stroke="#FFFFFF" stroke-width="18" stroke-linejoin="round"/>
+  <rect x="172" y="228" width="296" height="200" rx="34" fill="url(#case)"/>
+  <rect x="172" y="268" width="296" height="8" fill="#0B2547" opacity="0.16"/>
+  <rect x="290" y="256" width="60" height="32" rx="9" fill="#1EB53A"/>
+  <text x="320" y="396" text-anchor="middle" font-family="'Avenir Next','Helvetica Neue',Arial,sans-serif" font-weight="800" font-size="112" letter-spacing="-3" fill="#0B2547">VH</text>
+  <rect x="172" y="438" width="296" height="6" rx="3" fill="#CE1126" opacity="0.9"/>
+</svg>

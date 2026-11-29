@@ -1,0 +1,39 @@
+{#-
+  hh.uz vakansiyasi kartasi (AI'siz). hh API shartlari (3.11) materialni o'zgartirishni
+  taqiqlaydi: nom, kompaniya va ko'nikmalar asl holicha chiqadi, faqat yorliqlar o'zbekcha.
+  To'liq tavsif va ariza hh.uz sahifasida.
+
+  O'zgaruvchilar (render.py tayyorlaydi):
+    title, company, salary_label, salary, salary_note, location, work_format, employment,
+    schedule, experience, skills (vergul bilan satr yoki None), url, tags
+-#}
+💼 <b>{{ title|esc }}</b>
+
+{% if company %}
+🏢 <b>Kompaniya:</b> {{ company|esc }}
+{% endif %}
+{% if salary %}
+💰 <b>{{ salary_label }}:</b> {{ salary|esc }}{{ (' (' ~ salary_note|esc ~ ')') if salary_note else '' }}
+{% endif %}
+{% if location %}
+📍 <b>Manzil:</b> {{ location|esc }}
+{% endif %}
+{% if work_format %}
+🖥 <b>Format:</b> {{ work_format|esc }}
+{% endif %}
+{% if employment %}
+⏰ <b>Bandlik:</b> {{ employment|esc }}
+{% endif %}
+{% if schedule %}
+🕘 <b>Ish jadvali:</b> {{ schedule|esc }}
+{% endif %}
+{% if experience %}
+🎓 <b>Tajriba:</b> {{ experience|esc }}
+{% endif %}
+{% if skills %}
+🧩 <b>Ko'nikmalar:</b> {{ skills|esc }}
+{% endif %}
+
+🔗 <a href="{{ url|esc }}">Batafsil va ariza: hh.uz</a>
+
+{{ tags|esc }}

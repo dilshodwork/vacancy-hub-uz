@@ -1,0 +1,262 @@
+"""Telegram'ga yozish: joylash (TZ §6.8) va moderatsiya (TZ §6.7)."""
+import asyncio
+import datetime as dtm
+import html as htmlmod
+import logging
+import time
+
+from telegram import Bot, InlineKeyboardButton, InlineKeyboardMarkup, LinkPreviewOptions
+from telegram.constants import ParseMode
+from telegram.error import BadRequest, Forbidden, RetryAfter, TelegramError
+
+from app.categories import TOPIC_ICONS, topic_key, topic_name
+from app.config import Settings
+from app.db import Database, VacancyRow
+
+log = logging.getLogger(__name__)
+
+NO_PREVIEW = LinkPreviewOptions(is_disabled=True)
+MAX_PUBLISH_ATTEMPTS = 5
+TG_LIMIT = 4096
+
+
+def retry_after_seconds(e: RetryAfter) -> float:
+    ra = getattr(e, "_retry_after", None)
+    if isinstance(ra, dtm.timedelta):
+        return ra.total_seconds()
+    try:
+        v = e.retry_after
+        return v.total_seconds() if isinstance(v, dtm.timedelta) else float(v)
+    except Exception:
+        return 30.0
+
+
+async def send_html(bot: Bot, chat_id, text: str, *, thread_id: int | None = None, reply_markup=None,
+                    max_wait_retries: int = 3) -> int:
+    """HTML xabar yuboradi, RetryAfter bo'lsa ko'rsatilgan vaqtni kutadi. message_id qaytaradi."""
+    for attempt in range(max_wait_retries + 1):
+        try:
+            m = await bot.send_message(chat_id=chat_id, text=text, parse_mode=ParseMode.HTML,
+                                       link_preview_options=NO_PREVIEW, message_thread_id=thread_id,
+                                       reply_markup=reply_markup)
+            return m.message_id
+        except RetryAfter as e:
+            wait = retry_after_seconds(e) + 1
+            if attempt >= max_wait_retries:
+                raise
+            log.warning("Telegram tezlik cheklovi: %.0f s kutilyapti", wait)
+            await asyncio.sleep(wait)
+    raise RuntimeError("yetib bo'lmaydi")
+
+
+def _thread_missing(e: TelegramError) -> bool:
+    m = str(e).lower()
+    return "thread not found" in m or "topic_deleted" in m or "topic_closed" in m or "message thread" in m
+
+
+_ICON_IDS: dict[str, str] = {}
+
+
+def _norm_emoji(e: str) -> str:
+    return (e or "").replace("\ufe0f", "")
+
+
+async def topic_icon_id(bot: Bot, key: str) -> str | None:
+    """Topik ikonkasining custom_emoji_id'si (Telegram ro'yxatidan). Topilmasa None (ikonkasiz ochiladi)."""
+    want = _norm_emoji(TOPIC_ICONS.get(key, ""))
+    if not want:
+        return None
+    if not _ICON_IDS:
+        try:
+            for st in await bot.get_forum_topic_icon_stickers():
+                if st.custom_emoji_id:
+                    _ICON_IDS[_norm_emoji(st.emoji)] = st.custom_emoji_id
+        except Exception as e:   # ikonka bo'lmasa ham topik ochilaversin
+            log.warning("Topik ikonkalari ro'yxatini olib bo'lmadi: %s", e)
+            return None
+    return _ICON_IDS.get(want)
+
+
+async def ensure_topic(bot: Bot, db: Database, s: Settings, category: str) -> int:
+    """Toifaga mos topik bor bo'lsa o'sha, yo'q bo'lsa yangisini ochadi (yaqin toifalar bitta topikda).
+    Nomda emoji yo'q, belgisi topik ikonkasi sifatida qo'yiladi."""
+    key = topic_key(category)
+    tid = db.get_topic(key)
+    if tid:
+        return tid
+    icon = await topic_icon_id(bot, key)
+    kw = {"icon_custom_emoji_id": icon} if icon else {}
+    topic = await bot.create_forum_topic(chat_id=s.group_id, name=topic_name(category), **kw)
+    db.set_topic(key, topic.message_thread_id)
+    log.info("Guruhda yangi topik yaratildi: %s (thread %s, ikonka %s)", topic_name(category),
+             topic.message_thread_id, TOPIC_ICONS.get(key) if icon else "yo'q")
+    return topic.message_thread_id
+
+
+async def publish_one(bot: Bot, db: Database, s: Settings, v: VacancyRow) -> bool:
+    """Kanal, keyin guruh topigi. Har yuborishdan keyin ID darhol saqlanadi."""
+    if v.channel_msg_id is None:
+        mid = await send_html(bot, s.channel_id, v.html)
+        db.update_vacancy(v.id, channel_msg_id=mid)
+        v.channel_msg_id = mid
+        await asyncio.sleep(s.publish_delay_seconds)
+    if v.group_msg_id is None:
+        tid = await ensure_topic(bot, db, s, v.category)
+        try:
+            mid = await send_html(bot, s.group_id, v.html, thread_id=tid)
+        except BadRequest as e:
+            if not _thread_missing(e):
+                raise
+            log.warning("Topik topilmadi (%s), qayta yaratiladi", topic_name(v.category))
+            db.delete_topic(topic_key(v.category))
+            tid = await ensure_topic(bot, db, s, v.category)
+            mid = await send_html(bot, s.group_id, v.html, thread_id=tid)
+        db.update_vacancy(v.id, group_msg_id=mid)
+        await asyncio.sleep(s.publish_delay_seconds)
+    db.mark_published(v.id, v.data, v.item_source)
+    log.info("Joylandi: vakansiya #%s (%s)", v.id, v.data.get("title"))
+    if v.submitter_id:
+        await notify_owner_published(bot, s, v)
+    return True
+
+
+async def notify_owner_published(bot: Bot, s: Settings, v: VacancyRow):
+    title = htmlmod.escape(v.data.get("title") or "Vakansiya", quote=False)
+    text = (f"✅ <b>Vakansiyangiz joylandi!</b>\n\n💼 {title}\n"
+            f'<a href="https://t.me/{s.channel_username}/{v.channel_msg_id}">Kanalda ko\'rish</a>\n\n'
+            "Xodim topilgach, «📋 Mening vakansiyalarim» bo'limidan e'lonni yopib qo'ying.")
+    try:
+        await send_html(bot, v.submitter_id, text)
+    except TelegramError as e:
+        log.warning("E'lon egasiga (%s) xabar yuborilmadi: %s", v.submitter_id, e)
+
+
+async def publish_due(bot: Bot, db: Database, s: Settings, now: float | None = None) -> int:
+    n = 0
+    for v in db.vacancies_due("approved", limit=5, now=now):
+        try:
+            await publish_one(bot, db, s, v)
+            n += 1
+        except TelegramError as e:
+            attempts = v.attempts + 1
+            if attempts >= MAX_PUBLISH_ATTEMPTS:
+                db.update_vacancy(v.id, status="publish_failed", attempts=attempts, reason=str(e))
+                log.error("Vakansiya #%s joylanmadi (%s marta): %s", v.id, attempts, e)
+            else:
+                db.update_vacancy(v.id, attempts=attempts, next_attempt_at=time.time() + 60 * attempts, reason=str(e))
+                log.warning("Vakansiya #%s joylashda xato, keyinroq qayta: %s", v.id, e)
+    return n
+
+
+# ---------------- moderatsiya ----------------
+
+def moderation_keyboard(vac_id: int, direct: bool = False) -> InlineKeyboardMarkup:
+    rows = [[
+        InlineKeyboardButton("✅ Joylash", callback_data=f"mod:ok:{vac_id}"),
+        InlineKeyboardButton("❌ Rad etish", callback_data=f"mod:no:{vac_id}"),
+    ]]
+    if direct:   # bot orqali kelgan e'lon: spam/firibgarni bloklash mumkin
+        rows.append([InlineKeyboardButton("🚫 Rad etish va bloklash", callback_data=f"mod:ban:{vac_id}")])
+    return InlineKeyboardMarkup(rows)
+
+
+def moderation_header(v: VacancyRow) -> str:
+    if v.item_source == "direct":
+        who = (v.reason or "").split(": ", 1)[-1]
+        link = f'<a href="tg://user?id={v.submitter_id}">{htmlmod.escape(who, quote=False)}</a>' if v.submitter_id else who
+        return f"🆕 Moderatsiya #{v.id} · 👤 Bot orqali to'g'ridan-to'g'ri e'lon\nBerdi: {link}"
+    label = "hh.uz" if v.item_source == "hh.uz" else "asl post"
+    src = f' · <a href="{htmlmod.escape(v.source_url, quote=True)}">{label}</a>' if v.source_url else ""
+    hint = ""
+    if v.reason and v.reason.startswith("hh.uz'da ham bor: "):
+        url = v.reason.split(": ", 1)[1]
+        hint = f'\n⚠️ Bu post hh.uz vakansiyasiga o\'xshaydi: <a href="{htmlmod.escape(url, quote=True)}">hh.uz</a>'
+    return f"🆕 Moderatsiya #{v.id}{src}{hint}"
+
+
+CLOSED_TEXT = "❌ <b>Bu vakansiya yopilgan.</b>"
+
+
+async def retract_detail(bot: Bot, s: Settings, v: VacancyRow) -> dict[str, str]:
+    """Joylangan postni kanal va guruhdan o'chiradi; o'chirib bo'lmasa matnini "yopilgan" deb almashtiradi.
+    Natija har joy uchun: deleted | edited | missing (allaqachon yo'q) | failed | none (u yerga joylanmagan)."""
+    out: dict[str, str] = {}
+    for name, chat, mid in (("channel", s.channel_id, v.channel_msg_id), ("group", s.group_id, v.group_msg_id)):
+        if not mid:
+            out[name] = "none"
+            continue
+        try:
+            await bot.delete_message(chat_id=chat, message_id=mid)
+            out[name] = "deleted"
+            continue
+        except BadRequest as e:
+            if "not found" in str(e).lower():
+                out[name] = "missing"
+                continue
+            log.warning("Xabar %s/%s o'chirilmadi (%s), matni almashtiriladi", chat, mid, e)
+        except TelegramError as e:
+            log.warning("Xabar %s/%s o'chirilmadi: %s", chat, mid, e)
+            out[name] = "failed"
+            continue
+        try:
+            await bot.edit_message_text(chat_id=chat, message_id=mid, text=CLOSED_TEXT, parse_mode=ParseMode.HTML)
+            out[name] = "edited"
+        except BadRequest as e:
+            if "not modified" in str(e).lower():
+                out[name] = "edited"
+            else:
+                log.error("Xabar %s/%s na o'chirildi, na tahrirlandi: %s", chat, mid, e)
+                out[name] = "failed"
+        except TelegramError as e:
+            log.warning("Xabar %s/%s tahrirlanmadi: %s", chat, mid, e)
+            out[name] = "failed"
+    return out
+
+
+async def retract_published(bot: Bot, s: Settings, v: VacancyRow) -> bool:
+    """Joylangan postni kanal va guruhdan o'chiradi. O'chirib bo'lmasa (masalan, huquq yo'q),
+    matnini "vakansiya yopilgan" deb almashtiradi. Ikkalasi ham bo'lmasa False."""
+    return "failed" not in (await retract_detail(bot, s, v)).values()
+
+
+async def send_moderation_due(bot: Bot, db: Database, s: Settings, now: float | None = None) -> int:
+    n = 0
+    for v in db.vacancies_due("pending_moderation", unsent_moderation=True, limit=5, now=now):
+        header = moderation_header(v)
+        text = f"{header}\n\n{v.html}"
+        try:
+            if len(text) <= TG_LIMIT:
+                mid = await send_html(bot, s.admin_chat_id, text, reply_markup=moderation_keyboard(v.id, v.item_source == "direct"))
+            else:
+                await send_html(bot, s.admin_chat_id, header)
+                mid = await send_html(bot, s.admin_chat_id, v.html, reply_markup=moderation_keyboard(v.id, v.item_source == "direct"))
+            db.update_vacancy(v.id, moderation_msg=f"{s.admin_chat_id}:{mid}")
+            n += 1
+            await asyncio.sleep(1)
+        except Forbidden:
+            log.error("Bot HR'ga yoza olmayapti (chat %s). HR botga /start yozishi kerak. 10 daqiqadan keyin qayta urinaman.",
+                      s.admin_chat_id)
+            db.update_vacancy(v.id, next_attempt_at=time.time() + 600)
+            break
+        except BadRequest as e:
+            if "chat not found" in str(e).lower():
+                log.error("Moderatsiya chati topilmadi (%s). HR botga /start yozishi kerak.", s.admin_chat_id)
+                db.update_vacancy(v.id, next_attempt_at=time.time() + 600)
+                break
+            log.error("Moderatsiya xabari yuborilmadi #%s: %s", v.id, e)
+            db.update_vacancy(v.id, next_attempt_at=time.time() + 120)
+        except TelegramError as e:
+            log.warning("Moderatsiya xabari yuborilmadi #%s: %s", v.id, e)
+            db.update_vacancy(v.id, next_attempt_at=time.time() + 60)
+    return n
+
+
+def apply_moderation(db: Database, vac_id: int, approve: bool, admin_name: str) -> tuple[bool, str]:
+    """Tugma bosilganda holatni o'zgartiradi. (o'zgardimi, izoh)."""
+    new = "approved" if approve else "rejected"
+    changed = db.set_vacancy_status_if(vac_id, "pending_moderation", new, reason=f"moderator: {admin_name}")
+    if changed:
+        db.update_vacancy(vac_id, moderated_at=time.time())
+        return True, ("✅ Joylashga yuborildi" if approve else "❌ Rad etildi") + f" ({admin_name})"
+    v = db.get_vacancy(vac_id)
+    return False, f"Bu vakansiya allaqachon ko'rib chiqilgan: {v.status if v else 'topilmadi'}"
