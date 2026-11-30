@@ -42,6 +42,7 @@ GRACE = 6 * 3600                    # bot o'chib qolsa, hisobot shu vaqt ichida 
 SNAP_TOLERANCE = 900                # davr boshidagi snapshot 15 daqiqa kechiksa ham hisoblanadi
 STALE_SOURCE = 3 * 3600             # manba 3 soatdan beri o'qilmagan bo'lsa ogohlantirish
 MAX_LEN = 4096
+BUILD_RETRIES = 3                   # hisobot tayyorlanmasa shu davr uchun shuncha marta urinib ko'riladi
 
 WEEKDAYS = ["dushanba", "seshanba", "chorshanba", "payshanba", "juma", "shanba", "yakshanba"]
 WD_SHORT = ["Du", "Se", "Ch", "Pa", "Ju", "Sh", "Ya"]
@@ -470,19 +471,20 @@ def render(p: Period, m: dict, prev: dict | None, subs: dict, views: dict[int, i
         if big:
             quiet = [c for c in sources if not src.get(c)]
             if quiet:
-                L.append("Bitta ham vakansiya bermagan: " + ", ".join("@" + c for c in quiet))
+                L.append("Bitta ham vakansiya bermagan: " + _names(quiet))
         L.append("")
 
-    # ---- bot ishi
+    # ---- bot ishi (alohida: matn uzun bo'lsa ham bu bo'lim qoladi)
+    B: list[str] = []
     it, vc = m["items"], m["vacs"]
     read = sum(it.values())
-    L.append("⚙️ <b>Bot ishi</b>")
-    L.append(f"O'qilgan postlar: {_n(read)}, ulardan vakansiya ajratildi: {sum(vc.values())}")
+    B.append("⚙️ <b>Bot ishi</b>")
+    B.append(f"O'qilgan postlar: {_n(read)}, ulardan vakansiya ajratildi: {sum(vc.values())}")
     drops = [("vakansiya emas", it.get("not_vacancy", 0) + it.get("skipped", 0) + it.get("suspicious", 0)),
              ("aloqasiz", vc.get("incomplete", 0)), ("takroriy", vc.get("duplicate", 0) + it.get("duplicate", 0))]
     drops = [f"{n} {v}" for n, v in drops if v]
     if drops:
-        L.append("Chiqarib tashlandi: " + ", ".join(drops))
+        B.append("Chiqarib tashlandi: " + ", ".join(drops))
     problems = []
     if it.get("failed"):
         problems.append(f"AI xatosi: {it['failed']} ta post")
@@ -490,13 +492,30 @@ def render(p: Period, m: dict, prev: dict | None, subs: dict, views: dict[int, i
         problems.append(f"joylanmay qolgan: {vc['publish_failed']}")
     stale = [c for c in sources if now - read_times.get(c, 0) > STALE_SOURCE]
     if stale:
-        problems.append("3 soatdan beri o'qilmagan: " + ", ".join("@" + c for c in stale))
-    L.append("⚠️ " + "; ".join(problems) if problems else "✅ Hamma manbalar o'qilyapti, xato yo'q")
+        problems.append("3 soatdan beri o'qilmagan: " + _names(stale))
+    B.append("⚠️ " + "; ".join(problems) if problems else "✅ Hamma manbalar o'qilyapti, xato yo'q")
 
-    text = "\n".join(L).strip()
-    while len(text.encode("utf-16-le")) // 2 > MAX_LEN and "\n" in text:  # juda uzun bo'lsa oxiridan qisqartiramiz
+    body, tail = "\n".join(L).strip(), "\n".join(B)
+    # juda uzun bo'lsa o'rtadagi bo'limlar oxiridan qisqartiriladi; sarlavha va "Bot ishi" qoladi
+    while _utf16(body + "\n\n" + tail) > MAX_LEN and "\n" in body:
+        body = body.rsplit("\n", 1)[0].rstrip()
+    text = body + "\n\n" + tail
+    while _utf16(text) > MAX_LEN and "\n" in text:   # faqat juda g'alati holatda (Bot ishi o'zi uzun)
         text = text.rsplit("\n", 1)[0]
     return text
+
+
+def _utf16(text: str) -> int:
+    return len(text.encode("utf-16-le")) // 2
+
+
+NAMES_CAP = 10
+
+
+def _names(names: list[str], cap: int = NAMES_CAP) -> str:
+    """@a, @b, … ko'pi bilan cap ta, qolgani "va yana K ta"."""
+    shown = ", ".join("@" + c for c in names[:cap])
+    return shown + (f" va yana {len(names) - cap} ta" if len(names) > cap else "")
 
 
 # ================================================================ yuborish
@@ -590,6 +609,16 @@ async def run_due(bot, db: Database, s: Settings, client=None, now: float | None
             continue
         try:
             text, data = await build(bot, db, s, p, client, store=True, now=now)
+        except Exception:
+            # hali hech kimga yuborilmagan: band bo'shatiladi, 30 s lik sikl GRACE ichida qayta urinadi
+            # (bir davr uchun ko'pi bilan BUILD_RETRIES marta, doimiy xato loglarni to'ldirmasin)
+            fails = int(db.get_meta(f"report_fail:{p.kind}:{p.key}") or 0) + 1
+            db.set_meta(f"report_fail:{p.kind}:{p.key}", str(fails))
+            if fails < BUILD_RETRIES:
+                db.release_report_claim(p.kind, p.key)
+            log.exception("%s hisobotni tayyorlashda xato (%s), urinish %s/%s", p.kind, p.key, fails, BUILD_RETRIES)
+            continue
+        try:
             n = await send_text(bot, s, text)
             db.save_report_data(p.kind, p.key, data)
             log.info("%s hisobot (%s) %s ta chatga yuborildi", p.kind, p.key, n)

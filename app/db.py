@@ -1,12 +1,21 @@
 """SQLite baza (TZ §9). Bitta fayl, WAL rejimi.
 
-Vaqtlar unix soniyada (float). Kontaktlar faqat hash ko'rinishida saqlanadi.
+Vaqtlar unix soniyada (float).
+
+Kontaktlar: dublikat qidirish uchun `vacancies.contact_hashes` da faqat hash. Lekin xom kontakt
+(telefon, email) ham bor: `items.text` va `vacancies.data`/`html` da retention_days (7 kun) davomida
+turadi, keyin `cleanup()` o'chiradi (moderatsiya/joylash navbatidagilar bundan mustasno). Tugallanmagan
+formalar (`drafts`, `seeker_drafts`) DRAFT_TTL_DAYS (2 kun) dan keyin `cleanup()` da o'chadi.
+`facts` da kontakt yo'q, u hisobotlar uchun doim qoladi.
 """
 import json
 import os
 import sqlite3
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass
+
+DRAFT_TTL_DAYS = 2   # submit.DRAFT_TTL / alerts.DRAFT_TTL bilan bir xil: shundan eski forma kerak emas
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS source_state(
@@ -156,6 +165,7 @@ MIGRATIONS = [
     ("vacancies", "facts", "TEXT"),           # hisobot uchun qisqa ma'lumot (kontaktsiz, tozalanmaydi)
     ("vacancies", "closed_at", "REAL"),       # HR ish beruvchi so'rovi bilan yopgan vaqt
     ("vacancies", "submitter_id", "INTEGER"), # bot orqali o'zi joylagan foydalanuvchi (to'g'ridan-to'g'ri e'lon)
+    ("vacancies", "moderation_retry_at", "REAL"),  # kartochka ba'zi moderatorlarga yetmagan: qolganlariga qayta
 ]
 
 # facts ichiga yoziladigan maydonlar: kontakt va matn yo'q, shuning uchun 7 kunlik tozalashda qoladi
@@ -251,6 +261,21 @@ class Database:
     def close(self):
         self.conn.close()
 
+    @contextmanager
+    def transaction(self):
+        """BEGIN IMMEDIATE … COMMIT; xato bo'lsa ROLLBACK. Ichma-ich chaqirilsa tashqisiga qo'shiladi.
+        Ichida await bo'lmasin: ulanish bitta, boshqa korutina yozuvi shu tranzaksiyaga tushib qoladi."""
+        if self.conn.in_transaction:
+            yield
+            return
+        self.conn.execute("BEGIN IMMEDIATE")
+        try:
+            yield
+        except BaseException:
+            self.conn.execute("ROLLBACK")
+            raise
+        self.conn.execute("COMMIT")
+
     # ---- source_state ----
     def get_last_post_id(self, source: str) -> int | None:
         r = self.conn.execute("SELECT last_post_id FROM source_state WHERE source=?", (source,)).fetchone()
@@ -304,8 +329,11 @@ class Database:
         self.conn.execute("UPDATE items SET attempts=?, next_attempt_at=?, reason=?, updated_at=? WHERE id=?",
                           (attempts, next_at, reason, now or time.time(), item_id))
 
-    def fingerprint_seen(self, fingerprint: str, *, since: float, before_id: int) -> bool:
-        """Shu iz `since` dan beri oldinroq kelgan postda bormi (muvaffaqiyatsizlar hisobga olinmaydi)."""
+    def fingerprint_seen(self, fingerprint: str | None, *, since: float, before_id: int) -> bool:
+        """Shu iz `since` dan beri oldinroq kelgan postda bormi (muvaffaqiyatsizlar hisobga olinmaydi).
+        Bo'sh iz (None/"") hech qachon mos kelmaydi."""
+        if not fingerprint:
+            return False
         r = self.conn.execute(
             "SELECT 1 FROM items WHERE fingerprint=? AND created_at>=? AND id<? AND status NOT IN ('failed','skipped') LIMIT 1",
             (fingerprint, since, before_id)).fetchone()
@@ -337,6 +365,13 @@ class Database:
             reason=r["reason"], created_at=r["created_at"] or 0.0,
             submitter_id=r["submitter_id"] if "submitter_id" in keys else None,
         )
+
+    def has_vacancies_for_item(self, item_id: int) -> bool:
+        return self.conn.execute("SELECT 1 FROM vacancies WHERE item_id=? LIMIT 1", (item_id,)).fetchone() is not None
+
+    def vacancy_status(self, vac_id: int) -> str | None:
+        r = self.conn.execute("SELECT status FROM vacancies WHERE id=?", (vac_id,)).fetchone()
+        return r[0] if r else None
 
     def get_vacancy(self, vac_id: int) -> VacancyRow | None:
         r = self.conn.execute(
@@ -388,6 +423,18 @@ class Database:
             "SELECT v.*, i.source_url AS source_url, i.text AS item_text, i.source AS item_source FROM vacancies v JOIN items i ON i.id=v.item_id "
             f"WHERE v.status=? AND (v.next_attempt_at IS NULL OR v.next_attempt_at<=?){extra} ORDER BY v.id LIMIT ?",
             (status, now, limit)).fetchall()
+        return [self._vac(r) for r in rows]
+
+    def moderation_due(self, limit: int = 5, now: float | None = None) -> list[VacancyRow]:
+        """Moderatsiya kartochkasi hali hech kimga yuborilmagan, yoki ba'zi moderatorlarga yetmagan
+        (moderation_retry_at vaqti kelgan) pending vakansiyalar."""
+        now = now or time.time()
+        rows = self.conn.execute(
+            "SELECT v.*, i.source_url AS source_url, i.text AS item_text, i.source AS item_source FROM vacancies v "
+            "JOIN items i ON i.id=v.item_id WHERE v.status='pending_moderation' AND ("
+            "(v.moderation_msg IS NULL AND (v.next_attempt_at IS NULL OR v.next_attempt_at<=?)) OR "
+            "(v.moderation_msg IS NOT NULL AND v.moderation_retry_at IS NOT NULL AND v.moderation_retry_at<=?)) "
+            "ORDER BY v.id LIMIT ?", (now, now, limit)).fetchall()
         return [self._vac(r) for r in rows]
 
     def update_vacancy(self, vac_id: int, now: float | None = None, **fields):
@@ -480,9 +527,10 @@ class Database:
         self.conn.execute("UPDATE users SET banned=? WHERE user_id=?", (1 if banned else 0, user_id))
 
     def new_users_between(self, start: float, end: float, exclude: tuple[int, ...] = ()) -> int:
-        q = ",".join("?" * len(exclude)) or "NULL"
-        return self.conn.execute(f"SELECT COUNT(*) FROM users WHERE started_at>=? AND started_at<? "
-                                 f"AND user_id NOT IN ({q})", (start, end, *exclude)).fetchone()[0]
+        # NOT IN (NULL) hech narsani qaytarmaydi, shuning uchun bo'sh ro'yxatda shart qo'yilmaydi
+        where = f" AND user_id NOT IN ({','.join('?' * len(exclude))})" if exclude else ""
+        return self.conn.execute("SELECT COUNT(*) FROM users WHERE started_at>=? AND started_at<?" + where,
+                                 (start, end, *exclude)).fetchone()[0]
 
     def count_users(self, exclude: tuple[int, ...] = ()) -> int:
         # NOT IN (NULL) hech narsani qaytarmaydi, shuning uchun bo'sh ro'yxatda shartsiz sanaladi
@@ -644,10 +692,16 @@ class Database:
         return self.conn.execute("DELETE FROM alert_log WHERE sent_at<?", (older_than,)).rowcount
 
     # ---- hisobotlar ----
-    def mark_published(self, vac_id: int, data: dict, source: str | None, now: float | None = None):
+    def mark_published(self, vac_id: int, data: dict, source: str | None, now: float | None = None,
+                       reason: str | None = None) -> bool:
+        """approved -> published. Holat shu orada o'zgargan bo'lsa (egasi bekor qildi, hh arxivga tushdi)
+        hech narsa yozilmaydi va False qaytadi."""
         now = now or time.time()
-        self.update_vacancy(vac_id, now=now, status="published", reason=None, published_at=now,
-                            facts=json.dumps(vacancy_facts(data, source), ensure_ascii=False))
+        cur = self.conn.execute(
+            "UPDATE vacancies SET status='published', reason=?, published_at=?, facts=?, updated_at=? "
+            "WHERE id=? AND status='approved'",
+            (reason, now, json.dumps(vacancy_facts(data, source), ensure_ascii=False), now, vac_id))
+        return cur.rowcount == 1
 
     def published_between(self, start: float, end: float) -> list[dict]:
         """Shu oraliqda kanalga joylanganlar: facts + vaqt + xabar ID'lari."""
@@ -734,6 +788,11 @@ class Database:
                                 "VALUES(?,?,?,?,?)", (kind, key, start, end, now or time.time()))
         return cur.rowcount == 1
 
+    def release_report_claim(self, kind: str, key: str) -> bool:
+        """Hisobot tayyorlanmay qolgan bo'lsa (data hali yozilmagan) bandni bo'shatadi: keyingi sikl qayta urinadi."""
+        return self.conn.execute("DELETE FROM reports WHERE kind=? AND period_key=? AND data IS NULL",
+                                 (kind, key)).rowcount == 1
+
     def save_report_data(self, kind: str, key: str, data: dict):
         self.conn.execute("UPDATE reports SET data=? WHERE kind=? AND period_key=?",
                           (json.dumps(data, ensure_ascii=False, default=str), kind, key))
@@ -750,12 +809,56 @@ class Database:
         return {"reports": r, "snapshots": sn, "events": ev}
 
     def cleanup(self, retention_days: int, now: float | None = None) -> int:
-        """Eski matnlarni o'chiradi (moderatsiyadagilar va ularning postlari bundan mustasno)."""
-        cutoff = (now or time.time()) - retention_days * 86400
+        """Eski matnlarni o'chiradi (moderatsiyadagilar va ularning postlari bundan mustasno).
+        DRAFT_TTL_DAYS dan eski tugallanmagan formalar ham o'chadi (ularda xom telefon/email bor)."""
+        now = now or time.time()
+        cutoff = now - retention_days * 86400
+        draft_cutoff = now - DRAFT_TTL_DAYS * 86400
+        drafts = self.conn.execute("DELETE FROM drafts WHERE updated_at<?", (draft_cutoff,)).rowcount
+        drafts += self.conn.execute("DELETE FROM seeker_drafts WHERE updated_at<?", (draft_cutoff,)).rowcount
         n = self.conn.execute(
             "UPDATE items SET text='', links='[]' WHERE created_at<? AND text!='' AND id NOT IN "
             "(SELECT item_id FROM vacancies WHERE status IN ('pending_moderation','approved'))", (cutoff,)).rowcount
         n += self.conn.execute(
             "UPDATE vacancies SET data='{}', html='' WHERE created_at<? AND html!='' "
             "AND status NOT IN ('pending_moderation','approved')", (cutoff,)).rowcount
-        return n
+        return n + drafts
+
+    # ---- moderatsiya navbati (UI uchun: /navbat, qayta yuborish, bloklash) ----
+    def pending_moderation_rows(self, limit: int = 20) -> list[VacancyRow]:
+        """Moderatsiyada kutayotganlar, eng eskisi birinchi."""
+        rows = self.conn.execute(
+            "SELECT v.*, i.source_url AS source_url, i.text AS item_text, i.source AS item_source "
+            "FROM vacancies v JOIN items i ON i.id=v.item_id WHERE v.status='pending_moderation' "
+            "ORDER BY v.created_at, v.id LIMIT ?", (limit,)).fetchall()
+        return [self._vac(r) for r in rows]
+
+    def reset_moderation_msg(self, vid: int) -> bool:
+        """Kartochkani qayta yuborish uchun: moderation_msg=NULL (va kutish vaqtlari), shunda
+        send_moderation_due uni hamma moderatorga yangidan yuboradi. Faqat pending bo'lsa; True = o'zgardi."""
+        return self.conn.execute(
+            "UPDATE vacancies SET moderation_msg=NULL, moderation_retry_at=NULL, next_attempt_at=NULL, updated_at=? "
+            "WHERE id=? AND status='pending_moderation'", (time.time(), vid)).rowcount == 1
+
+    def reject_pending_by_submitter(self, user_id: int, reason: str, now: float | None = None) -> list[VacancyRow]:
+        """Bloklangan foydalanuvchining hali kanalga chiqmagan e'lonlari (pending_moderation, yoki approved va
+        kanalga yuborilmagan) -> rejected. O'zgargan qatorlar (yangi holat bilan) qaytadi: kartochkalardagi
+        tugmalarni olib tashlash uchun moderation_msg kerak."""
+        now = now or time.time()
+        rows = self.conn.execute(
+            "SELECT v.*, i.source_url AS source_url, i.text AS item_text, i.source AS item_source "
+            "FROM vacancies v JOIN items i ON i.id=v.item_id WHERE v.submitter_id=? AND "
+            "(v.status='pending_moderation' OR (v.status='approved' AND v.channel_msg_id IS NULL)) ORDER BY v.id",
+            (user_id,)).fetchall()
+        out = []
+        with self.transaction():
+            for r in rows:
+                cur = self.conn.execute(
+                    "UPDATE vacancies SET status='rejected', reason=?, moderated_at=COALESCE(moderated_at, ?), "
+                    "updated_at=? WHERE id=? AND status=? AND channel_msg_id IS NULL",
+                    (reason, now, now, r["id"], r["status"]))
+                if cur.rowcount == 1:
+                    v = self._vac(r)
+                    v.status, v.reason = "rejected", reason
+                    out.append(v)
+        return out

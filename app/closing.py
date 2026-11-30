@@ -28,11 +28,11 @@ LINK_RE = re.compile(r"(?:https?://)?(?:www\.)?(?:t|telegram)\.me/(?:s/)?(c/\d+|
 EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 AT_RE = re.compile(r"(?<![\w@.])@([A-Za-z][A-Za-z0-9_]{3,31})\b")
 
-HELP = ("Vakansiyani yopish uchun menga quyidagilardan birini yuboring:\n\n"
-        "1. Kanaldagi vakansiya postini forward qiling\n"
-        "2. Yoki post havolasini tashlang (postni bosib turing, «Havolani nusxalash»)\n"
-        "3. Yoki ish beruvchining telefon raqami, emaili yoki @username'ini yozing\n\n"
-        "Men vakansiyani topib ko'rsataman, «O'chirish»ni bossangiz kanal va guruhdan olib tashlayman.")
+HELP = ("Vakansiyani yopish uchun menga bittasini yuboring:\n\n"
+        "1. kanaldagi vakansiya postini forward qilib\n"
+        "2. yoki post havolasini (postni bosib turing, «Havolani nusxalash»)\n"
+        "3. yoki ish beruvchining telefon raqamini, emailini yoki @username'ini\n\n"
+        "Vakansiyani topib ko'rsataman. «O'chirish» ni bossangiz, kanal va guruhdan olib tashlayman.")
 
 RESULT_LABELS = {
     "deleted": "o'chirildi",
@@ -149,9 +149,29 @@ def card(db: Database, s: Settings, v: VacancyRow, group_username: str | None) -
     return "\n".join(lines), kb
 
 
-def result_text(db: Database, s: Settings, v: VacancyRow, res: dict[str, str], closed: bool) -> str:
+def confirm_text(db: Database, v: VacancyRow) -> str:
+    """Ish beruvchi «yopish» ni bosganda: qaytarib bo'lmasligini aytib so'raydi."""
     f = db.vacancy_facts_of(v.id)
     title = html.escape(f.get("title") or "Vakansiya", quote=False)
+    return (f"<b>{title}</b>\n\nVakansiya kanal va guruhdan o'chiriladi. Buni qaytarib bo'lmaydi.\n"
+            "Xodim topilganiga ishonchingiz komilmi?")
+
+
+def confirm_keyboard(vid: int) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([[InlineKeyboardButton("Ha, yopish", callback_data=f"cls:yes:{vid}"),
+                                  InlineKeyboardButton("Yo'q", callback_data=f"cls:back:{vid}")]])
+
+
+def result_text(db: Database, s: Settings, v: VacancyRow, res: dict[str, str], closed: bool,
+                owner_view: bool = False) -> str:
+    f = db.vacancy_facts_of(v.id)
+    title = html.escape(f.get("title") or "Vakansiya", quote=False)
+    if owner_view:
+        # ish beruvchiga: «O'chirish» tugmasi ham, manba kanallar ham ko'rinmaydi, shuning uchun alohida matn
+        if closed:
+            return f"✅ <b>Yopildi:</b> {title}\nVakansiya kanal va guruhdan olib tashlandi."
+        return (f"⚠️ <b>To'liq yopilmadi:</b> {title}\nKanal yoki guruhdan olib tashlab bo'lmadi. "
+                "Pastdagi tugma bilan qayta urinib ko'ring.")
     head = f"✅ <b>Yopildi:</b> {title}" if closed else f"⚠️ <b>To'liq yopilmadi:</b> {title}"
     lines = [head, f"Kanal: {RESULT_LABELS[res.get('channel', 'none')]}",
              f"Guruh: {RESULT_LABELS[res.get('group', 'none')]}"]

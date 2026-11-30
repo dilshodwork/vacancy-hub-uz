@@ -11,6 +11,7 @@ from datetime import datetime
 
 from app.config import ConfigError, load_settings
 from app.llm.base import LLMError, make_client
+from app.pipeline import TASHKENT
 from app.prefilter import prefilter
 from app.render import render_vacancy
 from app.textnorm import find_urls
@@ -26,7 +27,7 @@ async def try_post(text: str, source: str, show_json: bool) -> int:
     llm = make_client(s)
     print(f"AI: {llm.provider} / {llm.model}\n")
     try:
-        ex = await llm.extract(text=text, links=[], source=source, today=datetime.now().strftime("%Y-%m-%d"))
+        ex = await llm.extract(text=text, links=[], source=source, today=datetime.now(TASHKENT).strftime("%Y-%m-%d"))
     except LLMError as e:
         print(f"❌ AI xatosi: {e}")
         return 1

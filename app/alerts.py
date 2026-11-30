@@ -22,12 +22,13 @@ from telegram.error import BadRequest, Forbidden, RetryAfter, TelegramError
 from app.categories import TOPICS
 from app.config import Settings
 from app.db import Database
-from app.submit import CATEGORY_LABELS, CITY_CHOICES, FORMAT_CHOICES, LEVEL_CHOICES, InputError, parse_salary
+from app.publisher import retry_after_seconds
+from app.submit import (BTN_ALERT, CATEGORY_LABELS, CATEGORY_NAMES, CITY_CHOICES, FORMAT_CHOICES, LEVEL_CHOICES,
+                        InputError, parse_salary, plain_label)
 from app.textnorm import normalize
 
 log = logging.getLogger(__name__)
 
-BTN_ALERT = "🔔 Vakansiya obunasi"
 DRAFT_TTL = 2 * 86400
 MAX_CATEGORIES = 3
 DAILY_CAP = 30
@@ -42,24 +43,25 @@ class AStep:
     choices: list = field(default_factory=list)
     cols: int = 2
     max_pick: int = 0          # 0 = cheksiz
-    any_label: str = "🤷 Farqi yo'q"
+    any_label: str = "Farqi yo'q"
 
 
 ASTEPS: list[AStep] = [
-    AStep("name", "1/7. <b>Ismingiz</b>\nSizga qanday murojaat qilay?", "text"),
-    AStep("categories", f"2/7. <b>Qaysi sohada ish qidiryapsiz?</b>\n{MAX_CATEGORIES} tagacha tanlang, keyin "
-                        "«✅ Tayyor» ni bosing.", "multi", choices=CATEGORY_LABELS, max_pick=MAX_CATEGORIES),
-    AStep("cities", "3/7. <b>Qaysi shaharda?</b>\nBir nechtasini tanlash mumkin. Masofaviy ish ham kerak bo'lsa, "
-                    "«🏠 Masofaviy ham» ni belgilang.", "multi",
+    AStep("name", "<b>1/7 · Ismingiz</b>\nSizga qanday murojaat qilay?", "text"),
+    AStep("categories", f"<b>2/7 · Qaysi sohada ish qidiryapsiz?</b>\n{MAX_CATEGORIES} tagacha tanlang, keyin "
+                        "«Tayyor» ni bosing.", "multi", choices=CATEGORY_LABELS, max_pick=MAX_CATEGORIES),
+    AStep("cities", "<b>3/7 · Qaysi shaharda?</b>\nBir nechtasini tanlash mumkin. Shahri yozilmagan "
+                    "vakansiyalar ham yuboriladi, chunki ko'p postda shahar ko'rsatilmaydi. "
+                    "Masofaviy ish ham kerak bo'lsa, «Masofaviy ham» ni belgilang.", "multi",
           choices=CITY_CHOICES + [("remote", "🏠 Masofaviy ham")]),
-    AStep("levels", "4/7. <b>Tajribangiz darajasi</b>\nMos keladiganlarini belgilang.", "multi",
+    AStep("levels", "<b>4/7 · Tajriba darajasi</b>\nMos keladiganlarini belgilang.", "multi",
           choices=LEVEL_CHOICES, cols=3),
-    AStep("formats", "5/7. <b>Qanday formatda ishlamoqchisiz?</b>", "multi", choices=FORMAT_CHOICES, cols=3),
-    AStep("min_salary", "6/7. <b>Eng kam qancha maosh kerak?</b>\nMasalan: <i>5 mln</i>, <i>700$</i>. "
-                        "Maoshi yozilmagan vakansiyalar baribir yuboriladi.", "salary"),
-    AStep("keywords", "7/7. <b>Kalit so'zlar</b> (ixtiyoriy)\nLavozim nomida bo'lishi kerak bo'lgan so'zlarni vergul "
+    AStep("formats", "<b>5/7 · Qanday formatda ishlamoqchisiz?</b>", "multi", choices=FORMAT_CHOICES, cols=3),
+    AStep("min_salary", "<b>6/7 · Eng kam maosh</b>\nMasalan: <i>5 mln</i> yoki <i>700$</i>. Maoshi yozilmagan "
+                        "yoki boshqa valyutadagi vakansiyalar ham yuboriladi.", "salary"),
+    AStep("keywords", "<b>7/7 · Kalit so'zlar</b> (ixtiyoriy)\nLavozim nomida bo'lishi kerak so'zlarni vergul "
                       "bilan yozing. Masalan: <i>python, qa</i> yoki <i>buxgalter</i>.", "keywords",
-          any_label="⏭ Kerak emas"),
+          any_label="Kerak emas"),
 ]
 ASTEP = {s.key: s for s in ASTEPS}
 SUMMARY = "summary"
@@ -91,15 +93,15 @@ def step_keyboard(step: AStep, data: dict) -> InlineKeyboardMarkup | None:
         picked = set(data.get(step.key) or [])
         row = []
         for value, label in step.choices:
-            mark = "✅ " if value in picked else ""
-            row.append(InlineKeyboardButton(mark + label, callback_data=f"al:t:{step.key}:{value}"[:64]))
+            btn = f"✅ {plain_label(label)}" if value in picked else label
+            row.append(InlineKeyboardButton(btn, callback_data=f"al:t:{step.key}:{value}"[:64]))
             if len(row) == step.cols:
                 rows.append(row)
                 row = []
         if row:
             rows.append(row)
         rows.append([InlineKeyboardButton(step.any_label, callback_data=f"al:a:{step.key}"),
-                     InlineKeyboardButton("✅ Tayyor", callback_data=f"al:d:{step.key}")])
+                     InlineKeyboardButton("Tayyor", callback_data=f"al:d:{step.key}")])
     elif step.kind in ("salary", "keywords"):
         rows.append([InlineKeyboardButton(step.any_label, callback_data=f"al:a:{step.key}")])
     return InlineKeyboardMarkup(rows) if rows else None
@@ -141,7 +143,8 @@ def apply_text(data: dict, step: AStep, text: str) -> dict:
         val = sal["salary_from"] or sal["salary_to"]
         d["min_salary"] = {"value": val, "currency": sal["salary_currency"]}
     elif step.kind == "keywords":
-        words = [w.strip().lower() for w in re.split(r"[,;\n]+", t) if w.strip()]
+        words = [w.strip().lower().replace("<", "").replace(">", "").replace("&", "") for w in re.split(r"[,;\n]+", t)]
+        words = [w for w in words if w]
         if not words:
             raise InputError("Kamida bitta so'z yozing")
         d["keywords"] = [w[:40] for w in words[:10]]
@@ -155,6 +158,10 @@ def _labels(values, choices) -> str:
     return ", ".join(m.get(v, v) for v in values)
 
 
+def _esc(x: str) -> str:
+    return html.escape(x, quote=False)
+
+
 def summary_text(p: dict) -> str:
     any_ = "farqi yo'q"
     cities = [c for c in (p.get("cities") or []) if c != "remote"]
@@ -165,37 +172,42 @@ def summary_text(p: dict) -> str:
         v, cur = sal["value"], sal["currency"]
         sal_t = f"${v:,}".replace(",", " ") if cur == "USD" else f"{v:,}".replace(",", " ") + " so'm"
         sal_t += " dan"
-    lines = [f"🔔 <b>Obuna: {html.escape(p.get('name') or '', quote=False)}</b>", "",
-             f"🗂 Soha: {_labels(p.get('categories') or [], CATEGORY_LABELS) or any_}",
-             f"📍 Shahar: {', '.join(cities) or any_}" + (" + masofaviy" if remote and cities else
-                                                         (" (faqat masofaviy)" if remote else "")),
-             f"🎓 Daraja: {_labels(p.get('levels') or [], LEVEL_CHOICES) or any_}",
-             f"🖥 Format: {_labels(p.get('formats') or [], FORMAT_CHOICES) or any_}",
-             f"💰 Maosh: {sal_t if sal else any_}",
-             f"🔑 Kalit so'zlar: {', '.join(p.get('keywords') or []) or 'yo' + chr(39) + 'q'}"]
+    fm = dict(FORMAT_CHOICES)
+    cats = ", ".join(CATEGORY_NAMES.get(c, c) for c in (p.get("categories") or []))
+    fmts = ", ".join(plain_label(fm.get(v) or v) for v in (p.get("formats") or []))
+    city_line = ", ".join(cities) + (" + masofaviy" if remote and cities else (" (faqat masofaviy)" if remote else ""))
+    lines = [f"<b>Obuna: {_esc(p.get('name') or '')}</b>", "",
+             f"Soha: {_esc(cats) or any_}",
+             f"Shahar: {_esc(city_line) or any_}",
+             f"Daraja: {_labels(p.get('levels') or [], LEVEL_CHOICES) or any_}",
+             f"Format: {_esc(fmts) or any_}",
+             f"Maosh: {sal_t if sal else any_}",
+             f"Kalit so'zlar: {_esc(', '.join(p.get('keywords') or [])) or 'yo' + chr(39) + 'q'}"]
+    if cities or remote:
+        lines += ["", "Shahri yozilmagan vakansiyalar ham yuboriladi."]
     return "\n".join(lines)
 
 
 def summary_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([[InlineKeyboardButton("✅ Saqlash", callback_data="al:save")],
                                  [InlineKeyboardButton("✏️ O'zgartirish", callback_data="al:edit"),
-                                  InlineKeyboardButton("❌ Bekor qilish", callback_data="al:cancel")]])
+                                  InlineKeyboardButton("Bekor qilish", callback_data="al:cancel")]])
 
 
 def edit_keyboard() -> InlineKeyboardMarkup:
     labels = [("name", "Ism"), ("categories", "Soha"), ("cities", "Shahar"), ("levels", "Daraja"),
-              ("formats", "Format"), ("min_salary", "Maosh"), ("keywords", "Kalit so'zlar")]
+              ("formats", "Format"), ("min_salary", "Maosh"), ("keywords", "So'zlar")]
     rows = [[InlineKeyboardButton(l, callback_data=f"al:e:{k}") for k, l in labels[i:i + 3]]
             for i in range(0, len(labels), 3)]
-    rows.append([InlineKeyboardButton("⬅️ Orqaga", callback_data="al:back")])
+    rows.append([InlineKeyboardButton("← Orqaga", callback_data="al:back")])
     return InlineKeyboardMarkup(rows)
 
 
 def manage_keyboard(active: bool) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([
         [InlineKeyboardButton("✏️ O'zgartirish", callback_data="al:change"),
-         InlineKeyboardButton("⏸ To'xtatish" if active else "▶️ Yoqish", callback_data="al:pause" if active else "al:resume")],
-        [InlineKeyboardButton("🗑 Obunani o'chirish", callback_data="al:del")],
+         InlineKeyboardButton("To'xtatish" if active else "Yoqish", callback_data="al:pause" if active else "al:resume")],
+        [InlineKeyboardButton("Obunani o'chirish", callback_data="al:del")],
     ])
 
 
@@ -213,7 +225,13 @@ def matches(p: dict, f: dict) -> bool:
     remote_ok = "remote" in (p.get("cities") or [])
     is_remote = f.get("work_format") == "remote"
     if cities or remote_ok:
-        city_ok = bool(f.get("city")) and f.get("city") in cities
+        city = f.get("city")
+        if cities:
+            # shahri yozilmagan vakansiya ham mos keladi (ko'p postda shahar ko'rsatilmaydi)
+            city_ok = (not city) or city in cities
+        else:
+            # faqat masofaviy: formati ofis/gibrid deb yozilgan vakansiya mos emas
+            city_ok = not f.get("work_format")
         if not (city_ok or (remote_ok and is_remote)):
             return False
     levels = p.get("levels") or []
@@ -256,7 +274,7 @@ async def deliver(bot, s: Settings, user_id: int, f: dict) -> str:
         except Forbidden:
             return "blocked"
         except RetryAfter as e:
-            await asyncio.sleep(float(getattr(e, "retry_after", 5)) + 1)
+            await asyncio.sleep(retry_after_seconds(e) + 1)
         except TelegramError as e:
             log.warning("Obunachiga (%s) vakansiya yuborilmadi: %s", user_id, e)
             return "failed"

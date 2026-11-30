@@ -6,8 +6,8 @@ shu faylning yangiligini va konteyner holatini tekshiradi: bot to'xtasa yoki osi
 
 Bot ishlab turgan, lekin ishi buzilgan holatlarni shu modul aniqlaydi va adminlarga yozadi:
   sources  - 1 soatdan beri birorta manba kanal o'qilmadi (t.me ochilmayapti yoki tarmoq yo'q)
-  ai       - oxirgi soatda AI 3+ postda xato berdi yoki postlar qayta urinishda turibdi (limit tugagan bo'lishi mumkin)
-  publish  - oxirgi soatda vakansiya kanalga joylanmay qoldi
+  ai       - oxirgi soatda 3+ post AI'dan o'tmadi yoki oxirgi soatda 3+ post qayta urinishda (limit tugagan bo'lishi mumkin)
+  publish  - oxirgi soatda vakansiya kanalga (yoki kanalga chiqib, guruhga) joylanmay qoldi
 Har muammo uchun xabar 3 soatda ko'pi bilan bir marta, hal bo'lganda "tiklandi" xabari.
 """
 from __future__ import annotations
@@ -31,10 +31,10 @@ STARTED_AT = time.time()
 TEXTS = {
     "sources": ("⚠️ <b>Manba kanallar o'qilmayapti</b>\nOxirgi muvaffaqiyatli o'qish: {ago}. Yangi vakansiyalar "
                 "kelmayapti. Odatda t.me vaqtincha ochilmay qolganda yoki serverda internet uzilganda bo'ladi."),
-    "ai": ("⚠️ <b>AI xato beryapti</b>\nOxirgi soatda {n} ta post AI'dan o'tmadi. Ko'pincha bepul kalit limiti "
-           "tugaganda shunday bo'ladi, vakansiyalar kanalga chiqmay qoladi."),
-    "publish": "⚠️ <b>Vakansiya kanalga joylanmadi</b>\nOxirgi soatda {n} ta vakansiya joylanmay qoldi. "
-               "Botning kanal va guruhdagi huquqlarini tekshiring.",
+    "ai": ("⚠️ <b>AI xato beryapti</b>\nOxirgi soatda {detail}. Ko'pincha bepul kalit limiti tugaganda shunday "
+           "bo'ladi, vakansiyalar kanalga chiqmay qoladi."),
+    "publish": "⚠️ <b>Vakansiya kanalga joylanmadi</b>\nOxirgi soatda {n} ta vakansiya kanal yoki guruhga joylanmay "
+               "qoldi. Botning kanal va guruhdagi huquqlarini tekshiring.",
 }
 OK_TEXTS = {
     "sources": "✅ Manba kanallar yana o'qilyapti.",
@@ -74,11 +74,17 @@ def problems(db: Database, now: float | None = None, started_at: float = STARTED
             out["sources"] = TEXTS["sources"].format(ago=_ago(now - last) if last else "hech qachon")
     hour = now - 3600
     failed = db.conn.execute("SELECT COUNT(*) FROM items WHERE status='failed' AND updated_at>=?", (hour,)).fetchone()[0]
-    retrying = db.conn.execute("SELECT COUNT(*) FROM items WHERE status='new' AND attempts>=2").fetchone()[0]
+    # faqat oxirgi soatda urinilganlar: eski, osilib qolgan qayta urinishlar "oxirgi soatda" deb sanalmaydi
+    retrying = db.conn.execute("SELECT COUNT(*) FROM items WHERE status='new' AND attempts>=2 AND updated_at>=?",
+                               (hour,)).fetchone()[0]
     if failed >= 3 or retrying >= 3:
-        out["ai"] = TEXTS["ai"].format(n=failed + retrying)
-    pf = db.conn.execute("SELECT COUNT(*) FROM vacancies WHERE status='publish_failed' AND updated_at>=?",
-                         (hour,)).fetchone()[0]
+        detail = [f"{failed} ta post AI'dan o'tmadi"] if failed else []
+        if retrying:
+            detail.append(f"{retrying} ta post xato berib, qayta urinishda")
+        out["ai"] = TEXTS["ai"].format(detail=", ".join(detail))
+    # publish_failed, yoki kanalga chiqib guruhga chiqmaganlar (published, reason "guruhga joylanmadi: ...")
+    pf = db.conn.execute("SELECT COUNT(*) FROM vacancies WHERE updated_at>=? AND (status='publish_failed' OR "
+                         "(status='published' AND reason LIKE 'guruhga joylanmadi:%'))", (hour,)).fetchone()[0]
     if pf:
         out["publish"] = TEXTS["publish"].format(n=pf)
     return out

@@ -8,3 +8,5 @@ watchdog/
 .DS_Store
 *.db
 *.db-*
+docs/private/
+docs/overnight_progress.md

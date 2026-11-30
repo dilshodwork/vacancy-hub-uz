@@ -337,3 +337,21 @@ async def test_related_categories_share_one_topic(db):
     assert bot.topics == 2
     assert db.get_topic("marketing") and db.get_topic("finance") and db.get_topic("design") is None
     assert len(TOPICS) == 11
+
+
+async def test_publish_adds_alert_button_when_bot_has_username(db):
+    vid = await _approved(db)
+    bot = FakeBot()
+    bot.username = "VacancyHubUzBot"
+    assert await publish_due(bot, db, settings()) == 1
+    for chat, _tid, _text, kb in bot.sent:
+        urls = [b.url for row in kb.inline_keyboard for b in row]
+        assert urls == ["https://t.me/VacancyHubUzBot?start=alert"]   # faqat telefon: ariza tugmasi yo'q
+    assert db.get_vacancy(vid).status == "published"
+
+
+async def test_publish_without_username_sends_no_keyboard(db):
+    await _approved(db)
+    bot = FakeBot()
+    await publish_due(bot, db, settings())
+    assert all(kb is None for *_x, kb in bot.sent)

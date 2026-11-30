@@ -51,8 +51,10 @@ def test_matches_remote_option():
     assert al.matches(p, F(city=None, work_format="remote"))
     assert al.matches(p, F(city="Toshkent", work_format="remote"))
     assert not al.matches(p, F(city="Toshkent", work_format="office"))
-    assert not al.matches(p, F(city=None, work_format=None))        # shahri noma'lum, masofaviy emas
+    assert al.matches(p, F(city=None, work_format=None))            # shahri yozilmagan vakansiya mos keladi
     assert al.matches({"cities": ["remote"]}, F(city=None, work_format="remote"))
+    assert not al.matches({"cities": ["remote"]}, F(city=None, work_format="office"))   # faqat masofaviy: ofis emas
+    assert al.matches({"cities": ["remote"]}, F(city=None, work_format=None))
 
 
 def test_matches_level_format_unknown_passes():
@@ -157,7 +159,7 @@ async def test_alert_flow_save_and_recent(db):
     db.update_vacancy(vid, channel_msg_id=77)
     db.mark_published(vid, F(), "x")
     await pub.start(NS(effective_user=u, effective_message=Msg(log, u)), NS(args=["alert"]))
-    assert "Ish qidiryapsizmi?" in log[0][0]
+    assert "Obunani sozlaymiz" in log[1][0]                     # kanal tugmasidan: uzun salomsiz, to'g'ri obunaga
     assert db.get_seeker_draft(u.id)["step"] == "name"
     await say(pub, log, u, "Aziz")
     q = await tap(pub, log, u, "al:t:categories:it")
@@ -184,7 +186,7 @@ async def test_alert_flow_save_and_recent(db):
     assert "Obuna saqlandi" in log[-1][0] and "t.me/vacancyhub_uz/77" in log[-1][0]   # oxirgi 3 kundagi mosi
     # menyu tugmasi: saqlangan obunani boshqarish
     await say(pub, log, u, sb.BTN_ALERT)
-    assert "Holati: ✅ faol" in log[-1][0]
+    assert "Holati: faol" in log[-1][0]
     await tap(pub, log, u, "al:pause")
     assert not db.get_subscription(u.id)["active"]
     await tap(pub, log, u, "al:del")

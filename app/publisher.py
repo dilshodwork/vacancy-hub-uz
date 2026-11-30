@@ -12,6 +12,8 @@ from telegram.error import BadRequest, Forbidden, RetryAfter, TelegramError
 from app.categories import TOPIC_ICONS, topic_key, topic_name
 from app.config import Settings
 from app.db import Database, VacancyRow
+from app.render import post_buttons
+from app.sources.hh_api import SOURCE as HH_SOURCE
 
 log = logging.getLogger(__name__)
 
@@ -93,27 +95,73 @@ async def ensure_topic(bot: Bot, db: Database, s: Settings, category: str) -> in
     return topic.message_thread_id
 
 
+def post_keyboard(bot: Bot, v: VacancyRow) -> InlineKeyboardMarkup | None:
+    """Post ostidagi tugmalar: ariza (havola yoki Telegram) va botda obuna."""
+    data = v.data or {}
+    hh_url = None
+    if v.item_source == HH_SOURCE:
+        links = [x for x in (data.get("apply_links") or []) if x]
+        hh_url = links[0] if links else None
+    try:
+        bot_username = getattr(bot, "username", None)
+    except Exception:   # Bot.initialize() chaqirilmagan bo'lsa PTB xato beradi
+        bot_username = None
+    rows = post_buttons(data, bot_username=bot_username if isinstance(bot_username, str) else None, hh_url=hh_url)
+    if not rows:
+        return None
+    return InlineKeyboardMarkup([[InlineKeyboardButton(t, url=u) for t, u in row] for row in rows])
+
+
+def _still_approved(db: Database, v: VacancyRow, where: str) -> bool:
+    """Yuborishdan oldin holatni qayta o'qiydi: egasi bekor qilgan, bloklangan yoki hh arxivga tushgan bo'lsa
+    joylash to'xtaydi (publish_due qatorni bir marta oladi, yuborishlar orasida esa soniyalar o'tadi)."""
+    st = db.vacancy_status(v.id)
+    if st == "approved":
+        return True
+    log.info("Vakansiya #%s %sga yuborilmadi: holati endi %s", v.id, where, st)
+    return False
+
+
+async def _retract_late(bot: Bot, s: Settings, v: VacancyRow):
+    """Kanalga chiqib bo'lgandan keyin holat o'zgardi: chiqqan nusxalarni darhol olib tashlaymiz."""
+    if v.channel_msg_id or v.group_msg_id:
+        res = await retract_detail(bot, s, v)
+        log.warning("Vakansiya #%s joylash paytida bekor qilindi, postlar olib tashlandi: %s", v.id, res)
+
+
 async def publish_one(bot: Bot, db: Database, s: Settings, v: VacancyRow) -> bool:
-    """Kanal, keyin guruh topigi. Har yuborishdan keyin ID darhol saqlanadi."""
+    """Kanal, keyin guruh topigi. Har yuborishdan keyin ID darhol saqlanadi.
+    Har yuborishdan oldin holat qayta tekshiriladi; joylash paytida bekor qilinsa chiqqan post o'chiriladi
+    va False qaytadi."""
+    kb = post_keyboard(bot, v)
     if v.channel_msg_id is None:
-        mid = await send_html(bot, s.channel_id, v.html)
+        if not _still_approved(db, v, "kanal"):
+            return False
+        mid = await send_html(bot, s.channel_id, v.html, reply_markup=kb)
         db.update_vacancy(v.id, channel_msg_id=mid)
         v.channel_msg_id = mid
         await asyncio.sleep(s.publish_delay_seconds)
     if v.group_msg_id is None:
+        if not _still_approved(db, v, "guruh"):
+            await _retract_late(bot, s, v)
+            return False
         tid = await ensure_topic(bot, db, s, v.category)
         try:
-            mid = await send_html(bot, s.group_id, v.html, thread_id=tid)
+            mid = await send_html(bot, s.group_id, v.html, thread_id=tid, reply_markup=kb)
         except BadRequest as e:
             if not _thread_missing(e):
                 raise
             log.warning("Topik topilmadi (%s), qayta yaratiladi", topic_name(v.category))
             db.delete_topic(topic_key(v.category))
             tid = await ensure_topic(bot, db, s, v.category)
-            mid = await send_html(bot, s.group_id, v.html, thread_id=tid)
+            mid = await send_html(bot, s.group_id, v.html, thread_id=tid, reply_markup=kb)
         db.update_vacancy(v.id, group_msg_id=mid)
+        v.group_msg_id = mid
         await asyncio.sleep(s.publish_delay_seconds)
-    db.mark_published(v.id, v.data, v.item_source)
+    if not db.mark_published(v.id, v.data, v.item_source):   # faqat hali approved bo'lsa
+        log.info("Vakansiya #%s joylash oxirida holati o'zgargan: %s", v.id, db.vacancy_status(v.id))
+        await _retract_late(bot, s, v)
+        return False
     log.info("Joylandi: vakansiya #%s (%s)", v.id, v.data.get("title"))
     if v.submitter_id:
         await notify_owner_published(bot, s, v)
@@ -131,16 +179,30 @@ async def notify_owner_published(bot: Bot, s: Settings, v: VacancyRow):
         log.warning("E'lon egasiga (%s) xabar yuborilmadi: %s", v.submitter_id, e)
 
 
+GROUP_FAILED_PREFIX = "guruhga joylanmadi: "
+
+
 async def publish_due(bot: Bot, db: Database, s: Settings, now: float | None = None) -> int:
     n = 0
     for v in db.vacancies_due("approved", limit=5, now=now):
         try:
-            await publish_one(bot, db, s, v)
-            n += 1
+            if await publish_one(bot, db, s, v):
+                n += 1
         except TelegramError as e:
             attempts = v.attempts + 1
-            if attempts >= MAX_PUBLISH_ATTEMPTS:
-                db.update_vacancy(v.id, status="publish_failed", attempts=attempts, reason=str(e))
+            if db.vacancy_status(v.id) != "approved":   # shu orada bekor qilingan: holatini buzmaymiz
+                await _retract_late(bot, s, v)
+                continue
+            if attempts >= MAX_PUBLISH_ATTEMPTS and v.channel_msg_id and db.mark_published(
+                    v.id, v.data, v.item_source, reason=(GROUP_FAILED_PREFIX + str(e))[:300]):
+                # kanalda turibdi: yopish, hisobot va obunalar uchun published; guruh xatosi reason'da
+                db.update_vacancy(v.id, attempts=attempts)
+                log.error("Vakansiya #%s kanalga chiqdi, lekin guruhga %s marta joylanmadi: %s", v.id, attempts, e)
+                if v.submitter_id:
+                    await notify_owner_published(bot, s, v)
+            elif attempts >= MAX_PUBLISH_ATTEMPTS:
+                if db.set_vacancy_status_if(v.id, "approved", "publish_failed", reason=str(e)):
+                    db.update_vacancy(v.id, attempts=attempts)
                 log.error("Vakansiya #%s joylanmadi (%s marta): %s", v.id, attempts, e)
             else:
                 db.update_vacancy(v.id, attempts=attempts, next_attempt_at=time.time() + 60 * attempts, reason=str(e))
@@ -164,7 +226,7 @@ def moderation_header(v: VacancyRow) -> str:
     if v.item_source == "direct":
         who = (v.reason or "").split(": ", 1)[-1]
         link = f'<a href="tg://user?id={v.submitter_id}">{htmlmod.escape(who, quote=False)}</a>' if v.submitter_id else who
-        return f"🆕 Moderatsiya #{v.id} · 👤 Bot orqali to'g'ridan-to'g'ri e'lon\nBerdi: {link}"
+        return f"🆕 Moderatsiya #{v.id} · bot orqali kelgan e'lon\nKim: {link}"
     label = "hh.uz" if v.item_source == "hh.uz" else "asl post"
     src = f' · <a href="{htmlmod.escape(v.source_url, quote=True)}">{label}</a>' if v.source_url else ""
     hint = ""
@@ -219,27 +281,54 @@ async def retract_published(bot: Bot, s: Settings, v: VacancyRow) -> bool:
     return "failed" not in (await retract_detail(bot, s, v)).values()
 
 
+PARTIAL_RETRY_FOR = 24 * 3600   # kartochka ba'zi moderatorlarga yetmasa, qolganlariga shuncha vaqt qayta urinadi
+
+
+async def _send_card(bot: Bot, chat, header: str, text: str, body: str, kb) -> int:
+    """Kartochkani bitta chatga yuboradi. Uzun matnda sarlavha alohida ketadi; ikkinchi qism ketmasa
+    sarlavha o'chiriladi (yetim sarlavha qolmasin)."""
+    if len(text) <= TG_LIMIT:
+        return await send_html(bot, chat, text, reply_markup=kb)
+    head = await send_html(bot, chat, header)
+    try:
+        return await send_html(bot, chat, body, reply_markup=kb)
+    except TelegramError:
+        try:
+            await bot.delete_message(chat_id=chat, message_id=head)
+        except Exception as e:
+            log.warning("Yetim sarlavha o'chirilmadi (%s/%s): %s", chat, head, e)
+        raise
+
+
 async def send_moderation_due(bot: Bot, db: Database, s: Settings, now: float | None = None) -> int:
     """Moderatsiya kartochkasini hamma moderatorga yuboradi (ADMIN_CHAT_ID va egasi).
-    moderation_msg = "chat:mid,chat:mid": tugma bosilganda qolgan nusxalardagi tugmalar ham olib tashlanadi."""
+    moderation_msg = "chat:mid,chat:mid": tugma bosilganda qolgan nusxalardagi tugmalar ham olib tashlanadi.
+    Har muvaffaqiyatli yuborishdan keyin moderation_msg darhol saqlanadi; yetmagan chatlarga keyinroq
+    faqat o'shalarga qayta yuboriladi (moderation_retry_at)."""
     n = 0
     chats = s.moderation_chat_ids or ([s.admin_chat_id] if s.admin_chat_id else [])
-    for v in db.vacancies_due("pending_moderation", unsent_moderation=True, limit=5, now=now):
+    for v in db.moderation_due(limit=5, now=now):
+        t0 = now or time.time()
+        have = moderation_copies(v.moderation_msg)
+        parts = [f"{c}:{m}" for c, m in have]
+        done = {c for c, _ in have}
+        missing = [c for c in chats if str(c) not in done]
+        if not missing:
+            db.update_vacancy(v.id, moderation_retry_at=None)
+            continue
         header = moderation_header(v)
         text = f"{header}\n\n{v.html}"
         kb = moderation_keyboard(v.id, v.item_source == "direct")
-        sent, blocked, retry = [], 0, None
-        for chat in chats:
+        new_sent, blocked, retry = 0, 0, None
+        for chat in missing:
+            if db.vacancy_status(v.id) != "pending_moderation":   # shu orada kimdir tugmani bosdi
+                break
             try:
-                if len(text) <= TG_LIMIT:
-                    mid = await send_html(bot, chat, text, reply_markup=kb)
-                else:
-                    await send_html(bot, chat, header)
-                    mid = await send_html(bot, chat, v.html, reply_markup=kb)
-                sent.append(f"{chat}:{mid}")
+                mid = await _send_card(bot, chat, header, text, v.html, kb)
             except Forbidden:
                 blocked += 1
                 log.error("Bot moderatorga yoza olmayapti (chat %s): u botga /start yozishi kerak", chat)
+                continue
             except BadRequest as e:
                 if "chat not found" in str(e).lower():
                     blocked += 1
@@ -247,15 +336,24 @@ async def send_moderation_due(bot: Bot, db: Database, s: Settings, now: float | 
                 else:
                     log.error("Moderatsiya xabari yuborilmadi #%s (%s): %s", v.id, chat, e)
                     retry = 120
+                continue
             except TelegramError as e:
                 log.warning("Moderatsiya xabari yuborilmadi #%s (%s): %s", v.id, chat, e)
                 retry = 60
-        if sent:
-            db.update_vacancy(v.id, moderation_msg=",".join(sent))
-            n += 1
-            await asyncio.sleep(1)
+                continue
+            parts.append(f"{chat}:{mid}")
+            db.update_vacancy(v.id, moderation_msg=",".join(parts))   # darhol: keyingi chatda xato bo'lsa ham
+            new_sent += 1
+        if parts:
+            if (blocked or retry) and t0 - (v.created_at or t0) < PARTIAL_RETRY_FOR:
+                db.update_vacancy(v.id, moderation_retry_at=t0 + (retry or 600))
+            else:
+                db.update_vacancy(v.id, moderation_retry_at=None)
+            if new_sent:
+                n += 1
+                await asyncio.sleep(1)
         else:
-            db.update_vacancy(v.id, next_attempt_at=time.time() + (600 if blocked and not retry else retry or 600))
+            db.update_vacancy(v.id, next_attempt_at=t0 + (600 if blocked and not retry else retry or 600))
             if blocked and not retry:
                 break
     return n

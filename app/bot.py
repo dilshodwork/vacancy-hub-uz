@@ -1,10 +1,12 @@
 """Bot buyruqlari va moderatsiya tugmalari (TZ §6.7)."""
+import html
 import logging
 import time
 
 import httpx
-from telegram import ChatMemberUpdated, LinkPreviewOptions, Update
+from telegram import ChatMemberUpdated, InlineKeyboardButton, InlineKeyboardMarkup, LinkPreviewOptions, Update
 from telegram.constants import ParseMode
+from telegram.error import BadRequest, TelegramError
 from telegram.ext import (Application, CallbackQueryHandler, ChatMemberHandler, CommandHandler, ContextTypes,
                           MessageHandler, TypeHandler, filters)
 
@@ -16,6 +18,7 @@ from app.bot_public import Public, notify_rejected
 from app import submit as sb
 
 log = logging.getLogger(__name__)
+NO_PREVIEW = LinkPreviewOptions(is_disabled=True)
 
 ITEM_LABELS = {
     "new": "navbatda", "skipped": "filtrdan o'tmadi", "duplicate": "aynan bir xil matn",
@@ -25,8 +28,72 @@ VAC_LABELS = {
     "pending_moderation": "moderatsiyada", "approved": "joylash navbatida", "published": "joylandi",
     "rejected": "rad etildi", "duplicate": "dublikat", "incomplete": "aloqasiz", "publish_failed": "joylanmadi",
     "reference": "maoshsiz, faqat solishtirish uchun", "archived": "hh.uz'da yopildi",
-    "closed": "ish beruvchi so'rovi bilan yopildi",
+    "closed": "ish beruvchi so'rovi bilan yopildi", "withdrawn": "egasi bekor qildi",
 }
+
+# Telegram callback_data uchun qat'iy andozalar: boshqa ko'rinishdagi ma'lumot ishlovchiga yetib kelmaydi
+PAT_MOD = r"^mod:(ok|no|ban|re):\d+$"
+PAT_CLS = r"^cls:(ask|yes|do|no|back):\d+$"
+PAT_OWN = r"^own:wd:\d+$"
+PAT_SUB = r"^sub:(ok|edit|back|no)$|^sub:p:[a-z_]{1,24}:[^:]{1,40}$|^sub:s:[a-z_]{1,24}$|^sub:e:[a-z_]{1,24}$"
+PAT_AL = (r"^al:(save|edit|back|cancel|change|pause|resume|del)$|^al:(a|d|e):[a-z_]{1,24}$"
+          r"|^al:t:[a-z_]{1,24}:[^:]{1,40}$")
+PAT_SRC = r"^src:(add|ls|x)$|^src:pg:\d{1,3}$|^src:(c|p|r|d|dd):[A-Za-z0-9_]{1,32}$"
+PAT_MENU = r"^mn:(keep|go:(post|alert))$"
+PAT_NU = r"^nu:(on|off)$"
+
+
+def _age(ts: float | None, now: float | None = None) -> str:
+    if not ts:
+        return "noma'lum"
+    d = (now or time.time()) - ts
+    if d < 3600:
+        return f"{max(int(d // 60), 1)} daq"
+    if d < 86400:
+        return f"{int(d // 3600)} soat"
+    return f"{int(d // 86400)} kun"
+
+
+def queue_view(db: Database, now: float | None = None, limit: int = 10) -> tuple[str, InlineKeyboardMarkup | None]:
+    """/navbat: tekshiruvdagi e'lonlar va har biri uchun «Qayta yuborish» tugmasi."""
+    rows = db.pending_moderation_rows(limit=limit)
+    if not rows:
+        return "Tekshiruvda kutayotgan e'lon yo'q.", None
+    total = db.pending_moderation_count()
+    lines = [f"<b>Tekshiruvda: {total} ta</b>", ""]
+    kb = []
+    for v in rows:
+        title = html.escape(db.vacancy_facts_of(v.id).get("title") or "Vakansiya", quote=False)
+        card = "kartochka yuborilgan" if v.moderation_msg else "kartochka hali yuborilmagan"
+        lines.append(f"#{v.id} {title}\n{_age(v.created_at, now)} oldin, {card}")
+        kb.append([InlineKeyboardButton(f"Qayta yuborish #{v.id}", callback_data=f"mod:re:{v.id}")])
+    if total > len(rows):
+        lines += ["", f"Eng eskilari ko'rsatildi, yana {total - len(rows)} ta bor."]
+    lines += ["", "Kartochka chatdan o'chib ketgan bo'lsa, «Qayta yuborish» ni bosing."]
+    return "\n".join(lines), InlineKeyboardMarkup(kb)
+
+
+async def strip_cards(bot, v, note: str | None = None, skip: tuple[str, int] | None = None):
+    """Moderatorlardagi kartochkalarning tugmalarini olib tashlaydi (kerak bo'lsa izoh yozadi)."""
+    for chat, mid in moderation_copies(v.moderation_msg if v else None):
+        if skip and (chat, mid) == skip:
+            continue
+        try:
+            await bot.edit_message_reply_markup(chat_id=chat, message_id=mid, reply_markup=None)
+            if note:
+                await bot.send_message(chat, note, reply_to_message_id=mid)
+        except TelegramError as e:
+            log.debug("Moderatsiya nusxasi yangilanmadi (%s:%s): %s", chat, mid, e)
+
+
+async def edit_or_ignore(q, text: str, kb, parse_mode=ParseMode.HTML):
+    """Xabarni yangilaydi. Matn o'zgarmagan bo'lsa Telegram xato beradi: faqat shuni e'tiborsiz qoldiramiz."""
+    try:
+        await q.edit_message_text(text, parse_mode=parse_mode, reply_markup=kb, link_preview_options=NO_PREVIEW)
+    except BadRequest as e:
+        if "not modified" in str(e).lower():
+            return
+        raise
 
 
 def format_stats(st: dict) -> str:
@@ -70,6 +137,31 @@ def record_member_event(db: Database, s: Settings, cm: ChatMemberUpdated) -> str
     return kind
 
 
+def admin_status_text(db: Database, s: Settings, name: str) -> str:
+    """Admin /start: qisqa holat (manbalar soni, ro'yxati emas) va hamma buyruqlar."""
+    mode = ("har bir vakansiya tasdiq bilan" if s.moderation
+            else "avtomatik, faqat bot orqali kelgan e'lonlar tasdiq bilan")
+    lines = [f"Assalomu alaykum, {name}. Bot ishlayapti.", "",
+             f"Rejim: {mode}", f"AI: {s.llm_provider} / {s.llm_model}",
+             f"Manbalar: {len(db.active_sources())} ta faol (/manbalar)"]
+    if s.hh_enabled:
+        lines.append(f"hh.uz: yoqilgan (area {s.hh_area})")
+    waiting = db.pending_moderation_count()
+    if waiting:
+        lines.append(f"Tekshiruvda: {waiting} ta (/navbat)")
+    lines += ["", "Buyruqlar:",
+              "/navbat: tekshiruvda kutayotgan e'lonlar",
+              "/stats: oxirgi 24 soat statistikasi",
+              "/daily /weekly /monthly: hisobotni hozir ko'rish",
+              "/manbalar: manba kanallar",
+              "/yopish: vakansiyani yopish",
+              "/yangilar: yangi foydalanuvchi xabari",
+              "/joylash: vakansiya joylash",
+              "/obuna: vakansiya obunasi",
+              "/mening: mening vakansiyalarim"]
+    return "\n".join(lines)
+
+
 def build_application(s: Settings, db: Database) -> Application:
     app = Application.builder().token(s.bot_token).build()
     admins = set(s.admin_ids)
@@ -82,60 +174,51 @@ def build_application(s: Settings, db: Database) -> Application:
             return
         if u and u.id not in admins and await owner.claim(ctx.bot, db, s, u, admins):
             db.touch_user(u.id, u.first_name, u.username)
-            await msg.reply_text("Menyu tayyor 👇", reply_markup=sb.main_menu())
+            await msg.reply_text("Menyu tayyor.", reply_markup=sb.main_menu())
             return
         if not u or u.id not in admins:
             await public.start(update, ctx)
             return
         db.touch_user(u.id, u.first_name, u.username)
-        mode = ("moderatsiya (har vakansiyani siz tasdiqlaysiz)" if s.moderation
-                else "avtomatik (foydalanuvchi o'zi yuborgan e'lonlar tasdiq bilan)")
-        text = (f"Salom, {u.first_name}! Bot ishlayapti.\n\n"
-                f"Rejim: {mode}\nAI: {s.llm_provider} / {s.llm_model}\n"
-                f"Manbalar ({len(db.active_sources())}): " + ", ".join("@" + c for c in db.active_sources())
-                + (f"\nhh.uz: yoqilgan (area {s.hh_area})" if s.hh_enabled else "")
-                + "\n\n/stats: oxirgi 24 soat statistikasi"
-                + "\n/daily, /weekly, /monthly: hisobotni hozir ko'rish"
-                + "\n/yopish: ish beruvchi so'rovi bilan vakansiyani o'chirish"
-                + "\n/manbalar: manba kanallarni ko'rish, qo'shish va o'chirish"
-                + "\n/yangilar: botga yangi foydalanuvchi kelganda xabar (yoqish/o'chirish)"
-                + "\n/joylash: o'zingiz vakansiya joylash (foydalanuvchilar ko'radigan forma)")
-        await msg.reply_text(text, reply_markup=sb.main_menu())
-        if ctx.args and ctx.args[0] == "post":
-            await public.begin(msg, u)
+        await msg.reply_text(admin_status_text(db, s, u.first_name or ""), reply_markup=sb.main_menu())
+        if ctx.args and ctx.args[0] in ("post", "alert"):
+            # kanal postidagi tugmadan kelgan admin ham oddiy foydalanuvchidek yo'naltiriladi
+            if ctx.args[0] == "post":
+                await public.begin(msg, u)
+            else:
+                await public.alert_menu(msg, u)
 
     async def post_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         u, msg = update.effective_user, update.effective_message
         if u and msg and msg.chat.type == "private":
             db.touch_user(u.id, u.first_name, u.username)
-            await public.begin(msg, u)
+            if not db.is_banned(u.id) and not await public._guard_discard(msg, u, "post"):
+                await public.begin(msg, u)
 
     async def mine_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         u, msg = update.effective_user, update.effective_message
         if u and msg and msg.chat.type == "private" and not db.is_banned(u.id):
             await public.mine(msg, u)
 
-    pending_source: set[int] = set()     # "➕ Kanal qo'shish" bosgan adminlar
+    pending = sources_admin.PendingAdd()     # "Kanal qo'shish" bosgan adminlar (5 daqiqa muddat bilan)
 
     async def private_router(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         u, msg = update.effective_user, update.effective_message
         if u and u.id not in admins and await owner.claim(ctx.bot, db, s, u, admins):
             return
-        if u and msg and u.id in admins and u.id in pending_source and msg.text and not msg.text.startswith("/"):
-            if msg.text.strip() == sb.BTN_CANCEL:
-                pending_source.discard(u.id)
+        if u and msg and u.id in admins and msg.text and not msg.text.startswith("/") and pending.active(u.id):
+            if msg.forward_origin is not None:       # forward qilingan post kanal nomi emas: yopish qidiruviga o'tadi
+                pending.clear(u.id)
+            elif sb.canon_button(msg.text.strip()) == sb.BTN_CANCEL:
+                pending.clear(u.id)
                 await msg.reply_text("Bekor qilindi.", reply_markup=sb.main_menu())
                 return
-            pending_source.discard(u.id)
-            await msg.reply_text("Tekshiryapman...")
-            async with httpx.AsyncClient(follow_redirects=False) as client:
-                res = await sources_admin.add_many(db, s, client, msg.text, u.full_name)
-            log.info("Manba qo'shish (%s): %s", u.full_name, res.replace("\n", " | "))
-            await msg.reply_text(res, link_preview_options=LinkPreviewOptions(is_disabled=True))
-            await msg.reply_text(sources_admin.list_text(db, s), parse_mode=ParseMode.HTML,
-                                 reply_markup=sources_admin.list_keyboard(db),
-                                 link_preview_options=LinkPreviewOptions(is_disabled=True))
-            return
+            else:
+                pending.clear(u.id)
+                # t.me tekshiruvlari sekin: boshqa foydalanuvchilarni to'xtatmaslik uchun alohida vazifada
+                ctx.application.create_task(sources_admin.handle_add(msg, db, s, u.full_name, msg.text),
+                                            update=update)
+                return
         if not await public.on_message(update, ctx):
             await close_lookup(update, ctx)
 
@@ -144,8 +227,14 @@ def build_application(s: Settings, db: Database) -> Application:
         if not u or not msg or u.id not in admins:
             return
         await msg.reply_text(sources_admin.list_text(db, s), parse_mode=ParseMode.HTML,
-                             reply_markup=sources_admin.list_keyboard(db),
-                             link_preview_options=LinkPreviewOptions(is_disabled=True))
+                             reply_markup=sources_admin.list_keyboard(db), link_preview_options=NO_PREVIEW)
+
+    async def queue_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+        u, msg = update.effective_user, update.effective_message
+        if not u or not msg or u.id not in admins:
+            return
+        text, kb = queue_view(db)
+        await msg.reply_text(text, parse_mode=ParseMode.HTML, reply_markup=kb)
 
     async def on_source_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         q = update.callback_query
@@ -155,32 +244,58 @@ def build_application(s: Settings, db: Database) -> Application:
             await q.answer("Sizda ruxsat yo'q", show_alert=True)
             return
         parts = q.data.split(":", 2)
-        action, name = parts[1], (parts[2] if len(parts) > 2 else "")
-        note = None
+        action, arg = parts[1], (parts[2] if len(parts) > 2 else "")
+        uid = q.from_user.id
+
+        async def show_list(page: int):
+            await edit_or_ignore(q, sources_admin.list_text(db, s, page=page), sources_admin.list_keyboard(db, page))
+
+        async def show_card(name: str):
+            if not db.find_source(name):
+                await show_list(0)
+                return
+            await edit_or_ignore(q, sources_admin.card_text(db, name), sources_admin.card_keyboard(db, name))
+
+        if action == "x":
+            pending.clear(uid)
+            await q.answer("Bekor qilindi")
+            await q.edit_message_reply_markup(reply_markup=None)
+            return
         if action == "add":
-            pending_source.add(q.from_user.id)
+            pending.set(uid)
             await q.answer()
-            await q.message.reply_text(sources_admin.ADD_PROMPT, parse_mode=ParseMode.HTML)
+            await q.message.reply_text(sources_admin.ADD_PROMPT, parse_mode=ParseMode.HTML,
+                                       reply_markup=sources_admin.add_cancel_keyboard())
+            return
+        if action in ("pg", "ls"):
+            await q.answer()
+            await show_list(int(arg) if arg.isdigit() else 0)
+            return
+        if action == "c":
+            await q.answer()
+            await show_card(arg)
             return
         if action == "d":
             await q.answer()
-            await q.edit_message_reply_markup(reply_markup=sources_admin.confirm_keyboard(name))
+            await q.edit_message_reply_markup(reply_markup=sources_admin.confirm_keyboard(arg))
             return
         if action in ("p", "r"):
-            db.set_source_active(name, action == "r")
-            note = f"@{name} " + ("qayta yoqildi" if action == "r" else "to'xtatildi")
-        elif action == "dd":
-            db.remove_source(name)
-            note = f"@{name} ro'yxatdan o'chirildi"
-        if note:
+            if not db.set_source_active(arg, action == "r"):
+                await q.answer("Kanal topilmadi")
+                await show_list(0)
+                return
+            note = f"@{arg} " + ("qayta yoqildi" if action == "r" else "to'xtatildi")
             log.info("Manba: %s (%s)", note, q.from_user.full_name)
-        await q.answer(note or "Yangilandi")
-        try:
-            await q.edit_message_text(sources_admin.list_text(db, s), parse_mode=ParseMode.HTML,
-                                      reply_markup=sources_admin.list_keyboard(db),
-                                      link_preview_options=LinkPreviewOptions(is_disabled=True))
-        except Exception:   # matn o'zgarmagan bo'lsa Telegram xato beradi
-            pass
+            await q.answer(note)
+            await show_card(arg)
+            return
+        if action == "dd":
+            page = sources_admin.page_of(db, arg)
+            db.remove_source(arg)
+            note = f"@{arg} ro'yxatdan o'chirildi"
+            log.info("Manba: %s (%s)", note, q.from_user.full_name)
+            await q.answer(note)
+            await show_list(page)
 
     async def stats(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         u, msg = update.effective_user, update.effective_message
@@ -195,34 +310,54 @@ def build_application(s: Settings, db: Database) -> Application:
         if q.from_user.id not in admins:
             await q.answer("Sizda ruxsat yo'q", show_alert=True)
             return
-        _, action, vid = q.data.split(":")
-        changed, note = apply_moderation(db, int(vid), action == "ok", q.from_user.full_name)
+        parts = q.data.split(":")
+        if len(parts) != 3 or not parts[2].isdigit() or parts[1] not in ("ok", "no", "ban", "re"):
+            await q.answer()
+            return
+        action, vid = parts[1], int(parts[2])
+        if action == "re":
+            await resend_card(q, ctx, vid)
+            return
+        changed, note = apply_moderation(db, vid, action == "ok", q.from_user.full_name)
+        if not changed:
+            v = db.get_vacancy(vid)
+            note = ("Bu vakansiya allaqachon ko'rib chiqilgan: "
+                    + (VAC_LABELS.get(v.status, v.status) if v else "topilmadi"))
         await q.answer(note if not changed else "Bajarildi")
         if changed and action in ("no", "ban"):
-            submitter = db.submitter_of(int(vid))
+            submitter = db.submitter_of(vid)
             if submitter and action == "ban":
                 db.set_banned(submitter)
+                others = db.reject_pending_by_submitter(submitter, "bloklandi")
                 note += ". Foydalanuvchi bloklandi"
-            await notify_rejected(ctx.bot, db, int(vid), action == "ban", s.support_username)
+                if others:
+                    note += f", yana {len(others)} ta e'lon rad etildi"
+                for other in others:
+                    await strip_cards(ctx.bot, other, "Foydalanuvchi bloklandi, bu e'lon rad etildi")
+            await notify_rejected(ctx.bot, db, vid, action == "ban", s.support_username)
         try:
             await q.edit_message_reply_markup(reply_markup=None)
             m = q.message
             if m is not None and hasattr(m, "reply_text"):
                 await m.reply_text(note, reply_to_message_id=m.message_id)
-        except Exception as e:  # xabar eski bo'lsa ham bot to'xtamasin
+        except TelegramError as e:  # xabar eski bo'lsa ham bot to'xtamasin
             log.warning("Moderatsiya xabarini yangilab bo'lmadi: %s", e)
         # boshqa moderatorlardagi nusxalar: tugmalar olib tashlanadi, kim nima qilgani yoziladi
-        v = db.get_vacancy(int(vid))
+        v = db.get_vacancy(vid)
         here = (str(q.message.chat.id), q.message.message_id) if q.message else None
-        for chat, mid in moderation_copies(v.moderation_msg if v else None):
-            if (chat, mid) == here:
-                continue
-            try:
-                await ctx.bot.edit_message_reply_markup(chat_id=chat, message_id=mid, reply_markup=None)
-                if changed:
-                    await ctx.bot.send_message(chat, note, reply_to_message_id=mid)
-            except Exception as e:
-                log.debug("Moderatsiya nusxasi yangilanmadi (%s:%s): %s", chat, mid, e)
+        await strip_cards(ctx.bot, v, note if changed else None, skip=here)
+
+    async def resend_card(q, ctx, vid: int):
+        """/navbat: kartochka yo'qolgan e'lonni moderatorlarga qayta yuboradi (send_moderation_due bajaradi)."""
+        v = db.get_vacancy(vid)
+        if v is None or v.status != "pending_moderation":
+            label = VAC_LABELS.get(v.status, v.status) if v else "topilmadi"
+            await q.answer(f"Bu e'lon endi kutmayapti: {label}", show_alert=True)
+            return
+        await strip_cards(ctx.bot, v)                 # eski nusxalar ikkita bo'lib qolmasin
+        db.reset_moderation_msg(vid)
+        log.info("Moderatsiya kartochkasi qayta yuborilmoqda: #%s (%s)", vid, q.from_user.full_name)
+        await q.answer("Qayta yuboriladi, bir daqiqa kuting", show_alert=True)
 
     async def report_preview(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         """/daily, /weekly, /monthly: joriy davr bo'yicha oraliq hisobot (bazaga yozilmaydi)."""
@@ -233,7 +368,7 @@ def build_application(s: Settings, db: Database) -> Application:
         p = reports.preview_period(kind, s)
         async with httpx.AsyncClient(follow_redirects=False) as client:
             text, _ = await reports.build(ctx.bot, db, s, p, client)
-        await msg.reply_text(text, parse_mode=ParseMode.HTML, link_preview_options=LinkPreviewOptions(is_disabled=True))
+        await msg.reply_text(text, parse_mode=ParseMode.HTML, link_preview_options=NO_PREVIEW)
 
     async def group_username(bot) -> str | None:
         if "group_username" not in app.bot_data:
@@ -293,29 +428,50 @@ def build_application(s: Settings, db: Database) -> Application:
         q = update.callback_query
         if not q or not q.data:
             return
-        _, action, vid = q.data.split(":")
-        if q.from_user.id not in admins and db.submitter_of(int(vid)) != q.from_user.id:
+        parts = q.data.split(":")
+        if len(parts) != 3 or not parts[2].isdigit():
+            await q.answer()
+            return
+        action, vid = parts[1], int(parts[2])
+        is_admin = q.from_user.id in admins
+        if not is_admin and db.submitter_of(vid) != q.from_user.id:
             await q.answer("Sizda ruxsat yo'q", show_alert=True)
             return
         if action == "no":
             await q.answer("Bekor qilindi")
             await q.edit_message_reply_markup(reply_markup=None)
             return
-        v = db.get_vacancy(int(vid))
+        v = db.get_vacancy(vid)
+        # ish beruvchi (admin emas) oldin tasdiqlaydi; eski xabardagi bevosita «do» ham tasdiqqa o'tadi
+        owner_flow = action in ("ask", "yes", "back") or (action == "do" and not is_admin)
+        if action == "back" and v is not None:
+            text, kb = sb.my_item(db, s, v)
+            await q.answer()
+            await edit_or_ignore(q, text, kb)
+            return
         if v is None or v.status != "published":
             await q.answer("Bu vakansiya allaqachon yopilgan yoki topilmadi", show_alert=True)
             await q.edit_message_reply_markup(reply_markup=None)
             return
+        if action in ("ask", "do") and owner_flow:
+            await q.answer()
+            await edit_or_ignore(q, closing.confirm_text(db, v), closing.confirm_keyboard(vid))
+            return
         await q.answer("O'chiryapman...")
         res = await retract_detail(ctx.bot, s, v)
         ok = "failed" not in res.values()
+        changed = False
         if ok:
-            db.close_vacancy(v.id, q.from_user.full_name)
+            changed = db.close_vacancy(v.id, q.from_user.full_name)
             log.info("Vakansiya #%s yopildi (%s): %s", v.id, q.from_user.full_name, res)
         else:
             log.warning("Vakansiya #%s to'liq yopilmadi: %s", v.id, res)
-        await q.edit_message_text(closing.result_text(db, s, v, res, ok), parse_mode=ParseMode.HTML,
-                                  reply_markup=None if ok else q.message.reply_markup)
+        if ok and not changed:      # ikkinchi admin bir vaqtda bosgan: birinchisi allaqachon yopgan
+            text, kb = closing.closed_text(db, db.get_vacancy(vid) or v), None
+        else:
+            text = closing.result_text(db, s, v, res, ok, owner_view=owner_flow)
+            kb = None if ok else (sb.my_item(db, s, v)[1] if owner_flow else q.message.reply_markup)
+        await edit_or_ignore(q, text, kb)
 
     async def on_member(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         cm = update.chat_member
@@ -355,34 +511,68 @@ def build_application(s: Settings, db: Database) -> Application:
             else:
                 await q.edit_message_text(newusers.status_text(on), parse_mode=ParseMode.HTML,
                                           reply_markup=newusers.toggle_keyboard(on))
-        except Exception:
+        except BadRequest as e:
+            if "not modified" not in str(e).lower():
+                raise
+
+    async def on_error(update, ctx: ContextTypes.DEFAULT_TYPE):
+        """Kutilmagan xatoni yozib qo'yadi va foydalanuvchi tugma bosgan bo'lsa «aylanib turgan» tugmani to'xtatadi."""
+        log.error("Ishlovchida kutilmagan xato", exc_info=ctx.error)
+        if not isinstance(update, Update):
+            return
+        try:
+            if update.callback_query is not None:
+                await update.callback_query.answer("Xatolik bo'ldi. Qaytadan urinib ko'ring.", show_alert=True)
+            elif update.effective_message is not None and update.effective_chat is not None \
+                    and update.effective_chat.type == "private":
+                await update.effective_message.reply_text("Xatolik bo'ldi. Qaytadan urinib ko'ring.")
+        except TelegramError:
             pass
 
-    # group -1: boshqa ishlovchilardan oldin, har bir shaxsiy chat update'ida yangi odamni tekshiradi
+    async def clear_pending(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+        """Har qanday buyruq yoki tugma «Kanal qo'shish» kutishini bekor qiladi (qo'shish tugmasining o'zi bundan mustasno)."""
+        u = update.effective_user
+        if not u:
+            return
+        cq, msg = update.callback_query, update.effective_message
+        if cq is not None:
+            if cq.data != "src:add":
+                pending.clear(u.id)
+        elif msg is not None and (msg.text or "").startswith("/"):
+            pending.clear(u.id)
+
+    PRIVATE = filters.ChatType.PRIVATE
+    # group -2: kutilayotgan "kanal qo'shish" holatini tozalash; group -1: yangi foydalanuvchini sanash
+    app.add_handler(TypeHandler(Update, clear_pending), group=-2)
     app.add_handler(TypeHandler(Update, track_new_user), group=-1)
-    app.add_handler(CommandHandler("yangilar", newusers_cmd))
-    app.add_handler(CallbackQueryHandler(on_newusers_button, pattern=r"^nu:(on|off)$"))
-    app.add_handler(CommandHandler("start", start))
-    app.add_handler(CommandHandler(["daily", "weekly", "monthly"], report_preview))
+    app.add_handler(CommandHandler("yangilar", newusers_cmd, filters=PRIVATE))
+    app.add_handler(CallbackQueryHandler(on_newusers_button, pattern=PAT_NU))
+    app.add_handler(CommandHandler("start", start, filters=PRIVATE))
+    # hisobot oldindan ko'rish uzoq davom etadi (t.me sahifalari): boshqa foydalanuvchilarni to'xtatmasin
+    app.add_handler(CommandHandler(["daily", "weekly", "monthly"], report_preview, filters=PRIVATE, block=False))
     app.add_handler(ChatMemberHandler(on_member, ChatMemberHandler.CHAT_MEMBER))
-    app.add_handler(CommandHandler("yopish", close_help))
-    app.add_handler(CallbackQueryHandler(on_close_button, pattern=r"^cls:"))
-    app.add_handler(CommandHandler("joylash", post_cmd))
-    app.add_handler(CommandHandler("mening", mine_cmd))
-    app.add_handler(CallbackQueryHandler(public.on_callback, pattern=r"^sub:"))
-    app.add_handler(CallbackQueryHandler(public.on_own_callback, pattern=r"^own:"))
-    app.add_handler(CallbackQueryHandler(public.on_alert_callback, pattern=r"^al:"))
+    app.add_handler(CommandHandler("yopish", close_help, filters=PRIVATE))
+    app.add_handler(CallbackQueryHandler(on_close_button, pattern=PAT_CLS))
+    app.add_handler(CommandHandler("joylash", post_cmd, filters=PRIVATE))
+    app.add_handler(CommandHandler("mening", mine_cmd, filters=PRIVATE))
+    app.add_handler(CallbackQueryHandler(public.on_callback, pattern=PAT_SUB))
+    app.add_handler(CallbackQueryHandler(public.on_own_callback, pattern=PAT_OWN))
+    app.add_handler(CallbackQueryHandler(public.on_alert_callback, pattern=PAT_AL))
+    app.add_handler(CallbackQueryHandler(public.on_menu_callback, pattern=PAT_MENU))
 
     async def alert_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         u, msg = update.effective_user, update.effective_message
         if u and msg and msg.chat.type == "private" and not db.is_banned(u.id):
             db.touch_user(u.id, u.first_name, u.username)
-            await public.alert_menu(msg, u)
+            if not await public._guard_discard(msg, u, "alert"):
+                await public.alert_menu(msg, u)
 
-    app.add_handler(CommandHandler("obuna", alert_cmd))
-    app.add_handler(CommandHandler("manbalar", sources_cmd))
-    app.add_handler(CallbackQueryHandler(on_source_button, pattern=r"^src:"))
-    app.add_handler(MessageHandler(filters.ChatType.PRIVATE & ~filters.COMMAND, private_router))
-    app.add_handler(CommandHandler("stats", stats))
-    app.add_handler(CallbackQueryHandler(on_button, pattern=r"^mod:"))
+    app.add_handler(CommandHandler("obuna", alert_cmd, filters=PRIVATE))
+    app.add_handler(CommandHandler("manbalar", sources_cmd, filters=PRIVATE))
+    app.add_handler(CommandHandler("navbat", queue_cmd, filters=PRIVATE))
+    app.add_handler(CallbackQueryHandler(on_source_button, pattern=PAT_SRC))
+    app.add_handler(MessageHandler(PRIVATE & ~filters.COMMAND, private_router))
+    app.add_handler(CommandHandler("stats", stats, filters=PRIVATE))
+    app.add_handler(CallbackQueryHandler(on_button, pattern=PAT_MOD))
+    app.add_error_handler(on_error)
     return app

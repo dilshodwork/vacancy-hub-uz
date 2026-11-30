@@ -18,26 +18,28 @@ from telegram.error import BadRequest, TelegramError
 from app.config import Settings
 from app.db import Database
 from app.reports import GRACE, TZ, _at
+from app.submit import STEPS
 
 log = logging.getLogger(__name__)
 
 POSTER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets", "brand", "promo_poster.png")
 
 CAPTIONS = [
-    "<b>Kompaniyangizga xodim kerakmi?</b>\n\n"
-    "Vakansiyangizni Vacancy Hub UZ kanaliga bepul joylang. Bot bir nechta savol beradi, e'lonni kanal "
-    "uslubida tayyorlaydi, siz ko'rib tasdiqlaysiz.\n\n"
-    "👇 Boshlash uchun tugmani bosing",
+    "<b>Xodim kerakmi?</b>\n\n"
+    "Vakansiyangizni Vacancy Hub UZ kanaliga bepul joylang. Bot savollarni birma-bir so'raydi "
+    f"({len(STEPS)} ta, ko'pini o'tkazib yuborish mumkin) va e'lonni kanal ko'rinishida tayyorlaydi. "
+    "Tekshiruvdan keyin u kanalda chiqadi.\n\n"
+    "Boshlash 👇",
 
-    "<b>E'lon berish bir necha daqiqa oladi</b>\n\n"
-    "Lavozim, maosh, manzil va aloqani yozasiz, qolganini bot o'zi tartibga soladi. Tekshiruvdan keyin e'lon "
-    "kanalda va guruhdagi soha bo'limida chiqadi.\n\n"
-    "Joylash bepul 👇",
+    "<b>Vakansiya joylash bepul</b>\n\n"
+    "Lavozim, soha va aloqa majburiy, qolgan savollarni o'tkazib yuborsangiz ham bo'ladi. "
+    "Tekshiruvdan keyin e'lon kanalda va guruhdagi soha bo'limida chiqadi.\n\n"
+    "👇",
 
     "<b>Ish beruvchilar uchun</b>\n\n"
-    "Bu kanalni har kuni ish qidirayotgan odamlar o'qiydi. Vakansiyangizni shu yerga o'zingiz joylang: "
-    "maosh, sharoit va aloqa bir xil, tushunarli ko'rinishda chiqadi.\n\n"
-    "👇 Tugmani bosing va savollarga javob bering",
+    "Vakansiyangizni kanalga o'zingiz joylang. Kanal Telegram'dagi ochiq vakansiyalarni bir joyga yig'adi, "
+    "har bir postda aloqa bo'ladi.\n\n"
+    "👇",
 ]
 
 

@@ -10,6 +10,7 @@ Kanal/guruh/bot EGALIGINI o'tkazish Bot API'da yo'q: buni egasi Telegram ilovasi
 """
 from __future__ import annotations
 
+import html
 import json
 import logging
 import time
@@ -22,15 +23,20 @@ from app.db import Database
 
 log = logging.getLogger(__name__)
 
+
+def _esc(x: str) -> str:
+    return html.escape(x or "", quote=False)
+
 PROMOTE_RETRY = 600
 PROMOTE_GIVE_UP = 7 * 86400
 
-ADMIN_COMMANDS = [("start", "Bot holati"), ("manbalar", "Manba kanallar: qo'shish, o'chirish"),
-                  ("obuna", "Vakansiya obunasi"), ("joylash", "Vakansiya joylash (forma)"),
-                  ("yopish", "Vakansiyani o'chirish (ish beruvchi so'rovi)"), ("stats", "Oxirgi 24 soat statistikasi"),
+ADMIN_COMMANDS = [("start", "Bot holati va buyruqlar"), ("navbat", "Tekshiruvda kutayotgan e'lonlar"),
+                  ("manbalar", "Manba kanallar"), ("stats", "Oxirgi 24 soat statistikasi"),
                   ("daily", "Kunlik hisobot (hozirgacha)"), ("weekly", "Haftalik hisobot (hozirgacha)"),
-                  ("monthly", "Oylik hisobot (hozirgacha)"), ("mening", "Mening vakansiyalarim"),
-                  ("yangilar", "Yangi foydalanuvchi xabari: yoqish/o'chirish")]
+                  ("monthly", "Oylik hisobot (hozirgacha)"), ("yopish", "Vakansiyani yopish"),
+                  ("yangilar", "Yangi foydalanuvchi xabari: yoqish/o'chirish"),
+                  ("joylash", "Vakansiya joylash"), ("obuna", "Vakansiya obunasi"),
+                  ("mening", "Mening vakansiyalarim")]
 
 
 def extra_admins(db: Database) -> list[int]:
@@ -129,11 +135,12 @@ async def claim(bot, db: Database, s: Settings, user, admins: set[int], now: flo
     pending = any(v != "ok" for v in res.values())
     if pending:
         db.set_meta("promote_pending", str(now))
-    name = user.first_name or user.username
+    name = _esc(user.first_name or user.username or "")
+    group = s.group_id if str(s.group_id).startswith("@") else "guruh"
     join = ""
     if any(v == "a'zo emas" for v in res.values()):
         join = (f"\n\nKanal va guruhda admin qilishim uchun avval ikkalasiga a'zo bo'ling: @{s.channel_username} va "
-                "guruh. A'zo bo'lganingizdan keyin o'zim admin qilaman.")
+                f"{group}. A'zo bo'lganingizdan keyin o'zim admin qilaman.")
     head = (f"🎉 <b>Tabriklayman, {name}! Siz Vacancy Hub UZ admini bo'ldingiz.</b>\n\n"
             "Kanal, guruh va botda adminsiz.\n\n" if not pending else
             f"🎉 <b>Tabriklayman, {name}! Siz Vacancy Hub UZ botida admin bo'ldingiz.</b>\n\n")
@@ -141,15 +148,17 @@ async def claim(bot, db: Database, s: Settings, user, admins: set[int], now: flo
             "• yangi vakansiyalar moderatsiyasi (✅ Joylash / ❌ Rad etish)\n"
             "• kunlik, haftalik va oylik hisobotlar\n"
             "• bot to'xtasa yoki xato bersa ogohlantirish\n\n"
-            "Asosiy buyruqlar menyuda: /manbalar (manba kanallar), /yopish (vakansiyani o'chirish), "
-            "/daily, /weekly, /monthly (hisobotlar).")
+            "Asosiy buyruqlar menyuda: /navbat (tekshiruvdagi e'lonlar), /manbalar (manba kanallar), "
+            "/yopish (vakansiyani yopish), /daily, /weekly, /monthly (hisobotlar).\n"
+            "Botga yangi odam kirganda xabar olish uchun /yangilar ni bosing.")
     if pending:
         text += "\n\n" + _status(res) + join
     try:
         await bot.send_message(uid, text, parse_mode="HTML")
     except TelegramError as e:
         log.warning("Egasiga xush kelibsiz xabari yuborilmadi: %s", e)
-    note = (f"👤 <b>{name} (@{user.username}) botga kirdi.</b>\nTelegram ID: <code>{uid}</code>\n"
+    uname = f" (@{_esc(user.username)})" if user.username else ""
+    note = (f"👤 <b>{name}{uname} botga kirdi.</b>\nTelegram ID: <code>{uid}</code>\n"
             "Botda admin qilindi: moderatsiya, hisobotlar va ogohlantirishlar endi unga ham boradi.\n\n" + _status(res))
     if pending:
         note += "\n\nKanal yoki guruhda admin qilib bo'lmadi, 7 kun davomida har 10 daqiqada qayta urinaman."
@@ -179,7 +188,7 @@ async def retry_promotion(bot, db: Database, s: Settings, now: float | None = No
     res = await promote_everywhere(bot, s, int(owner))
     if all(v == "ok" for v in res.values()):
         db.conn.execute("DELETE FROM meta WHERE key='promote_pending'")
-        name = db.get_meta("owner_name") or "Egasi"
+        name = _esc(db.get_meta("owner_name") or "Egasi")
         try:
             await bot.send_message(int(owner), f"🎉 <b>Tabriklayman, {name}! Siz endi Vacancy Hub UZ kanali va guruhida "
                                    "ham adminsiz.</b>", parse_mode="HTML")
@@ -187,7 +196,7 @@ async def retry_promotion(bot, db: Database, s: Settings, now: float | None = No
             log.warning("Egasiga tabrik yuborilmadi: %s", e)
         for a in set(s.admin_ids) - {int(owner)}:
             try:
-                await bot.send_message(a, f"✅ {name} endi kanal va guruhda ham admin.")
+                await bot.send_message(a, f"✅ {name} endi kanal va guruhda ham admin.", parse_mode="HTML")
             except TelegramError:
                 pass
         return True

@@ -106,9 +106,9 @@ def full_data():
 
 def test_preview_is_channel_template():
     html = sb.render_preview(full_data(), S())
-    assert "💼 <b>Sotuv menejeri</b>" in html and "Baland MChJ" in html
+    assert "<b>Sotuv menejeri</b>" in html and "Baland MChJ" in html
     assert "6 000 000 – 9 000 000 so'm" in html and "+998 90 123 45 67" in html
-    assert "#savdo" in html and "Xaritada ko'rish" in html
+    assert "#savdo" in html and ">xarita</a>" in html
 
 
 def test_has_contact():
@@ -175,7 +175,7 @@ async def test_full_flow_start_to_published(db):
     s, log, u = S(), [], user()
     pub = Public(s, db, {7})
     await pub.start(NS(effective_user=u, effective_message=Msg(log, u)), NS(args=["post"]))
-    assert "Assalomu alaykum, Aziz!" in log[0][0] and "xush kelibsiz" in log[0][0]
+    assert "Assalomu alaykum, Aziz." in log[0][0] and "16 ta savol" in log[1][0]
     assert db.get_draft(u.id)["step"] == "title"
     await say(pub, log, u, "Sotuv menejeri")
     await say(pub, log, u, "Baland")
@@ -209,7 +209,7 @@ async def test_full_flow_start_to_published(db):
     bot = FakeBot()
     await send_moderation_due(bot, db, s)
     text, kb = bot.sent[0][2], bot.sent[0][3]
-    assert "Bot orqali to'g'ridan-to'g'ri" in text and "Aziz Karimov (@aziz_hr)" in text
+    assert "bot orqali kelgan e'lon" in text and "Aziz Karimov (@aziz_hr)" in text
     assert "mod:ban:1" in buttons(kb)
     apply_moderation(db, v["id"], True, "Diyorbek")
     await publish_due(bot, db, s)
@@ -264,9 +264,9 @@ async def test_cancel_and_menu(db):
     await say(pub, log, u, sb.BTN_CANCEL)
     assert db.get_draft(u.id) is None and "Bekor qilindi" in log[-1][0]
     await say(pub, log, u, sb.BTN_HELP)
-    assert "Vakansiya qanday joylanadi" in log[-1][0] and "@support_hr" in log[-1][0]
+    assert "Qanday ishlaydi" in log[-1][0] and "@support_hr" in log[-1][0]
     await say(pub, log, u, "salom")
-    assert "Vakansiya joylash" in log[-1][0]
+    assert "Vakansiya joylash" in log[-1][0] and "Ish qidiryapman" in log[-1][0]
 
 
 async def test_admin_without_draft_goes_to_close_lookup(db):

@@ -45,7 +45,7 @@ EMPLOYMENT = {"FULL": EmploymentType.full_time, "PART": EmploymentType.part_time
 EXPERIENCE = {"noExperience": "Talab qilinmaydi", "between1And3": "1 yildan 3 yilgacha",
               "between3And6": "3 yildan 6 yilgacha", "moreThan6": "6 yildan ortiq"}
 # salary_range.mode: (yorliq, izoh)
-SALARY_MODES = {"MONTH": ("Oylik", None), "SHIFT": ("Maosh", "smenasiga"), "HOUR": ("Maosh", "soatiga"),
+SALARY_MODES = {"MONTH": ("Maosh", None), "SHIFT": ("Maosh", "smenasiga"), "HOUR": ("Maosh", "soatiga"),
                 "FLY_IN_FLY_OUT": ("Maosh", "vaxta uchun"), "SERVICE": ("Maosh", "ish uchun")}
 
 
@@ -71,7 +71,7 @@ def _schedule(v: dict) -> str | None:
 
 def salary_label_note(v: dict) -> tuple[str, str | None]:
     sr = salary_of(v) or {}
-    label, note = SALARY_MODES.get(_first_id(sr.get("mode")) or "MONTH", ("Oylik", None))
+    label, note = SALARY_MODES.get(_first_id(sr.get("mode")) or "MONTH", ("Maosh", None))
     notes = [note] if note else []
     if sr.get("gross") is True:
         notes.append("soliq chegirilgunga qadar")

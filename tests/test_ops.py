@@ -50,7 +50,8 @@ def test_add_pause_remove(db):
 
 def test_parse_names():
     assert sources_admin.parse_names("@ish_kanali https://t.me/s/Boshqa_Kanal, t.me/uchinchi_kanal\nqwerty1") == \
-        ["ish_kanali", "Boshqa_Kanal", "uchinchi_kanal", "qwerty1"]
+        ["ish_kanali", "Boshqa_Kanal", "uchinchi_kanal"]          # 3 tadan ko'p so'zda oddiy so'zlar olinmaydi
+    assert sources_admin.parse_names("qwerty1 ish_kanali") == ["qwerty1", "ish_kanali"]   # qisqa xabarda oddiy nom ham
     assert sources_admin.parse_names("@ab") == []
 
 
@@ -69,7 +70,8 @@ async def test_add_many(db, monkeypatch):
     db.seed_sources(["ishmi_ish"])
     db.add_source("toxtagan", "x")
     db.set_source_active("toxtagan", False)
-    res = await sources_admin.add_many(db, S(), None, "@ish_kanali @yopiq_kanal @ishmi_ish @toxtagan @vacancyhub_uz", "D")
+    res = await sources_admin.add_many(db, S(), None, "@ish_kanali @yopiq_kanal @ishmi_ish @toxtagan @vacancyhub_uz", "D",
+                                       delay=0)
     assert "✅ @Ish_Kanali qo'shildi" in res and "oxirgi post 29.11 10:00" in res
     assert "❌ @yopiq_kanal: ochiq kanal emas" in res
     assert "ℹ️ @ishmi_ish: allaqachon kuzatilyapti" in res
@@ -85,7 +87,7 @@ def test_list_text_and_keyboard(db):
     text = sources_admin.list_text(db, S(), now=NOW)
     assert "1 ta faol, 1 ta to'xtatilgan" in text and "5 daq oldin" in text and "⏸ <a" in text
     cbs = [b.callback_data for row in sources_admin.list_keyboard(db).inline_keyboard for b in row]
-    assert cbs == ["src:p:ishmi_ish", "src:d:ishmi_ish", "src:r:pdpcareers", "src:d:pdpcareers", "src:add", "src:ls"]
+    assert cbs == ["src:c:ishmi_ish", "src:c:pdpcareers", "src:add", "src:pg:0"]
 
 
 async def test_collector_uses_db_sources(db, monkeypatch):

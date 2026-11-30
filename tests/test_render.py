@@ -52,41 +52,40 @@ def full_vacancy() -> Vacancy:
     )
 
 
-FULL_EXPECTED = f"""💼 <b>Frontend Developer (Middle)</b>
+FULL_EXPECTED = f"""<b>Frontend Developer (Middle)</b>
+Example LLC
 
-🏢 <b>Kompaniya:</b> Example LLC
-💰 <b>Oylik:</b> 8 000 000 – 12 000 000 so'm
-📍 <b>Manzil:</b> Toshkent, Chilonzor tumani, Bunyodkor ko'chasi 1
-🧭 <b>Mo'ljal:</b> Bunyodkor metro bekati
-🗺 <a href="{MAP_URL}">Xaritada ko'rish</a>
-🖥 <b>Format:</b> Gibrid (ofis + masofaviy)
-⏰ <b>Bandlik:</b> To'liq stavka
-🕘 <b>Ish vaqti:</b> Du–Ju, 9:00–18:00
-🎓 <b>Tajriba:</b> 2 yildan
+<b>Maosh:</b> 8 000 000 – 12 000 000 so'm
+<b>Joy:</b> Toshkent, Chilonzor tumani, Bunyodkor ko'chasi 1 · <a href="{MAP_URL}">xarita</a>
+<b>Mo'ljal:</b> Bunyodkor metro bekati
+<b>Format:</b> Gibrid · To'liq stavka
+<b>Ish vaqti:</b> Du–Ju, 9:00–18:00
+<b>Tajriba:</b> 2 yildan
 
-📌 <b>Talablar:</b>
+<b>Talablar</b>
 • React, TypeScript — 2+ yil
 • REST API bilan ishlash
 
-📋 <b>Vazifalar:</b>
+<b>Vazifalar</b>
 • Yangi sahifalarni ishlab chiqish
 
-✅ <b>Sharoitlar:</b>
+<b>Sharoitlar</b>
 • Rasmiy ishga joylashish
 • Moslashuvchan grafik
 
-📞 <b>Aloqa:</b> +998 90 123 45 67
-✈️ <b>Telegram:</b> @example_hr
-📧 <b>Email:</b> hr@example.uz
-🔗 <a href="{APPLY_URL}">Ariza topshirish</a>
-📅 <b>Muddat:</b> 15-dekabrgacha
-🔎 <a href="{SOURCE_URL}">Manba</a>
+<b>Aloqa:</b> +998 90 123 45 67, @example_hr
+<b>Email:</b> hr@example.uz
+<b>Ariza:</b> <a href="{APPLY_URL}">havola</a>
+<b>Muddat:</b> 15-dekabrgacha
+<a href="{SOURCE_URL}">Manba</a>
+<i>Murojaatda Vacancy Hub'dan topganingizni ayting.</i>
 
 #IT #middle #gibrid #Toshkent"""
 
-MINIMAL_EXPECTED = """💼 <b>Sotuvchi</b>
+MINIMAL_EXPECTED = """<b>Sotuvchi</b>
 
-📞 <b>Aloqa:</b> +998 90 123 45 67
+<b>Aloqa:</b> +998 90 123 45 67
+<i>Murojaatda Vacancy Hub'dan topganingizni ayting.</i>
 
 #savdo"""
 
@@ -116,9 +115,10 @@ def test_minimal_exact():
 def test_minimal_with_source():
     out = render_vacancy(V(phones=["+998 90 123 45 67"]), source_url=SOURCE_URL, show_source=True)
     assert out == (
-        "💼 <b>Sotuvchi</b>\n\n"
-        "📞 <b>Aloqa:</b> +998 90 123 45 67\n"
-        f'🔎 <a href="{SOURCE_URL}">Manba</a>\n\n'
+        "<b>Sotuvchi</b>\n\n"
+        "<b>Aloqa:</b> +998 90 123 45 67\n"
+        f'<a href="{SOURCE_URL}">Manba</a>\n'
+        "<i>Murojaatda Vacancy Hub'dan topganingizni ayting.</i>\n\n"
         "#savdo"
     )
 
@@ -128,7 +128,7 @@ def test_show_source_false_hides_manba():
                          post_urls=[MAP_URL])
     assert "Manba" not in out
     assert SOURCE_URL not in out
-    assert out == FULL_EXPECTED.replace(f'🔎 <a href="{SOURCE_URL}">Manba</a>\n', "")
+    assert out == FULL_EXPECTED.replace(f'<a href="{SOURCE_URL}">Manba</a>\n', "")
 
 
 def test_partial_blocks_no_empty_lines():
@@ -136,18 +136,19 @@ def test_partial_blocks_no_empty_lines():
     v = V(salary_negotiable=True, requirements=["Muloqot qobiliyati"], emails=["a@b.uz"])
     out = render_vacancy(v, source_url=None, show_source=False)
     assert out == (
-        "💼 <b>Sotuvchi</b>\n\n"
-        "💰 <b>Oylik:</b> Kelishiladi\n\n"
-        "📌 <b>Talablar:</b>\n"
+        "<b>Sotuvchi</b>\n\n"
+        "<b>Maosh:</b> Kelishiladi\n\n"
+        "<b>Talablar</b>\n"
         "• Muloqot qobiliyati\n\n"
-        "📧 <b>Email:</b> a@b.uz\n\n"
+        "<b>Email:</b> a@b.uz\n"
+        "<i>Murojaatda Vacancy Hub'dan topganingizni ayting.</i>\n\n"
         "#savdo"
     )
 
 
 def test_no_contact_block_when_empty():
     out = render_vacancy(V(), source_url=None, show_source=True)
-    assert out == "💼 <b>Sotuvchi</b>\n\n#savdo"
+    assert out == "<b>Sotuvchi</b>\n\n#savdo"
 
 
 @pytest.mark.parametrize("kw", [
@@ -174,24 +175,22 @@ def test_never_triple_newline(kw):
 
 def test_title_level_labels():
     assert render_vacancy(V(level="intern"), source_url=None, show_source=False).startswith(
-        "💼 <b>Sotuvchi (Stajyor)</b>")
+        "<b>Sotuvchi (Stajyor)</b>")
     assert render_vacancy(V(level="lead"), source_url=None, show_source=False).startswith(
-        "💼 <b>Sotuvchi (Lead)</b>")
+        "<b>Sotuvchi (Lead)</b>")
     # sarlavhada daraja allaqachon bo'lsa, qavsda takrorlanmaydi
     out = render_vacancy(V(title="Senior Python Developer", category="it", level="senior"),
                          source_url=None, show_source=False)
-    assert out.startswith("💼 <b>Senior Python Developer</b>")
+    assert out.startswith("<b>Senior Python Developer</b>")
 
 
 def test_format_and_employment_labels():
     out = render_vacancy(V(work_format="office", employment_type="internship"),
                          source_url=None, show_source=False)
-    assert "🖥 <b>Format:</b> Ofisda" in out
-    assert "⏰ <b>Bandlik:</b> Amaliyot (stajirovka)" in out
+    assert "<b>Format:</b> Ofisda · Amaliyot (stajirovka)" in out
     out = render_vacancy(V(work_format="remote", employment_type="shift"),
                          source_url=None, show_source=False)
-    assert "🖥 <b>Format:</b> Masofaviy" in out
-    assert "⏰ <b>Bandlik:</b> Smenali ish" in out
+    assert "<b>Format:</b> Masofaviy · Smenali ish" in out
     out = render_vacancy(V(employment_type="part_time"), source_url=None, show_source=False)
     assert "Yarim stavka" in out
     out = render_vacancy(V(employment_type="project"), source_url=None, show_source=False)
@@ -204,11 +203,10 @@ def test_multiple_contacts_joined():
           emails=["a@x.uz", "b@x.uz"],
           apply_links=["https://first.uz/a", "https://second.uz/b"])
     out = render_vacancy(v, source_url=None, show_source=False)
-    assert "📞 <b>Aloqa:</b> +998 90 123 45 67, +998 91 765 43 21" in out
-    assert "✈️ <b>Telegram:</b> @hr_one, @hr_two" in out
-    assert "📧 <b>Email:</b> a@x.uz, b@x.uz" in out
+    assert "<b>Aloqa:</b> +998 90 123 45 67, +998 91 765 43 21, @hr_one, @hr_two" in out
+    assert "<b>Email:</b> a@x.uz, b@x.uz" in out
     # faqat birinchi ariza havolasi
-    assert out.count("Ariza topshirish") == 1
+    assert out.count("<b>Ariza:</b>") == 1
     assert 'href="https://first.uz/a"' in out
     assert "second.uz" not in out
 
@@ -246,11 +244,11 @@ def test_salary_line_absent_when_none():
 def test_address_city_not_repeated():
     out = render_vacancy(V(city="Toshkent", address="toshkent sh., Yunusobod 4"),
                          source_url=None, show_source=False)
-    assert "📍 <b>Manzil:</b> toshkent sh., Yunusobod 4" in out
+    assert "<b>Joy:</b> toshkent sh., Yunusobod 4" in out
     out = render_vacancy(V(city="Samarqand"), source_url=None, show_source=False)
-    assert "📍 <b>Manzil:</b> Samarqand" in out
+    assert "<b>Joy:</b> Samarqand" in out
     out = render_vacancy(V(address="Yunusobod 4"), source_url=None, show_source=False)
-    assert "📍 <b>Manzil:</b> Yunusobod 4" in out
+    assert "<b>Joy:</b> Yunusobod 4" in out
 
 
 # ---------------------------------------------------------------- xarita
@@ -323,8 +321,8 @@ def test_map_google_search_and_escaped_href():
     url = map_link(v, [], "google")
     assert url == "https://www.google.com/maps/search/?api=1&query=Chilonzor%201%2C%20Toshkent"
     out = render_vacancy(v, source_url=None, show_source=False, map_provider="google")
-    assert ('🗺 <a href="https://www.google.com/maps/search/?api=1&amp;query='
-            'Chilonzor%201%2C%20Toshkent">Xaritada ko\'rish</a>') in out
+    assert ('<a href="https://www.google.com/maps/search/?api=1&amp;query='
+            'Chilonzor%201%2C%20Toshkent">xarita</a>') in out
 
 
 def test_map_city_inside_address_not_repeated():
@@ -344,9 +342,9 @@ def test_escaping_in_render():
           requirements=["<b>bold</b>"], apply_links=['https://x.uz/?a=1&b="2"'])
     out = render_vacancy(v, source_url="https://t.me/a/1?x=1&y=2", show_source=True)
     assert "<script>" not in out
-    assert "💼 <b>Sotuvchi &lt;script&gt;</b>" in out
-    assert "🏢 <b>Kompaniya:</b> &quot;Ali &amp; Vali&quot; MChJ" in out
-    assert "🧭 <b>Mo'ljal:</b> Ko'k bozor" in out  # apostrof ekranlanmaydi
+    assert "<b>Sotuvchi &lt;script&gt;</b>" in out
+    assert "\n&quot;Ali &amp; Vali&quot; MChJ\n" in out
+    assert "<b>Mo'ljal:</b> Ko'k bozor" in out  # apostrof ekranlanmaydi
     assert "• &lt;b&gt;bold&lt;/b&gt;" in out
     assert 'href="https://x.uz/?a=1&amp;b=&quot;2&quot;"' in out
     assert 'href="https://t.me/a/1?x=1&amp;y=2"' in out
@@ -402,7 +400,7 @@ def test_limit_trims_longest_list():
     assert "• 39 Juda uzun" not in out
     # oxirgi qismlar (aloqa, heshteg) saqlanadi
     assert out.endswith("#IT #middle #gibrid #Toshkent")
-    assert "📞 <b>Aloqa:</b>" in out
+    assert "<b>Aloqa:</b>" in out
     # ochiq teglar yo'q
     assert out.count("<b>") == out.count("</b>")
     assert out.count("<a ") == out.count("</a>")
@@ -435,3 +433,49 @@ def test_short_post_untouched_by_limit():
     out = render_vacancy(full_vacancy(), source_url=SOURCE_URL, show_source=True,
                          post_urls=[MAP_URL])
     assert "…" not in out
+
+
+# ---------------------------------------------------------------- post tugmalari
+
+from app.render import ALERT_LABEL, APPLY_LABEL, HH_LABEL, WRITE_LABEL, post_buttons
+
+
+def test_buttons_apply_link_first_then_alert():
+    rows = post_buttons({"apply_links": ["first.uz/a", "https://second.uz"], "telegram_contacts": ["@hr_one"]},
+                        bot_username="@VacancyHubUzBot")
+    assert rows == [[(APPLY_LABEL, "https://first.uz/a")],
+                    [(ALERT_LABEL, "https://t.me/VacancyHubUzBot?start=alert")]]
+
+
+def test_buttons_telegram_when_no_link():
+    rows = post_buttons({"apply_links": ["mailto:a@b.uz", "tel:+998901000001"],
+                         "telegram_contacts": ["https://t.me/hr_contact_1"]})
+    assert rows == [[(WRITE_LABEL, "https://t.me/hr_contact_1")]]
+
+
+def test_buttons_phone_only_has_no_apply():
+    assert post_buttons({"phones": ["+998 90 100 00 01"]}, bot_username="VacancyHubUzBot") == [
+        [(ALERT_LABEL, "https://t.me/VacancyHubUzBot?start=alert")]]
+    assert post_buttons({"phones": ["+998 90 100 00 01"]}) == []
+
+
+def test_buttons_hh_label():
+    rows = post_buttons({"apply_links": ["https://hh.uz/vacancy/1"]}, hh_url="https://hh.uz/vacancy/1")
+    assert rows == [[(HH_LABEL, "https://hh.uz/vacancy/1")]]
+
+
+def test_button_labels_fit_phone():
+    # 390 px kenglikda bitta tugma qatoriga ~40 belgi sig'adi
+    for label in (APPLY_LABEL, WRITE_LABEL, HH_LABEL, ALERT_LABEL):
+        assert len(label) <= 36
+
+
+def test_attribution_only_with_contact():
+    assert "Vacancy Hub'dan" not in render_vacancy(V(), source_url=None, show_source=False)
+    assert "Vacancy Hub'dan" in render_vacancy(V(emails=["a@b.uz"]), source_url=None, show_source=False)
+
+
+def test_feed_preview_is_title_then_company():
+    out = render_vacancy(V(company="Baland MChJ", salary_from=5_000_000, salary_currency="UZS"),
+                         source_url=None, show_source=False)
+    assert out.split("\n")[:2] == ["<b>Sotuvchi</b>", "Baland MChJ"]

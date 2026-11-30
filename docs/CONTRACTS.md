@@ -48,7 +48,7 @@ async def fetch_new_posts(client, channel: str, last_post_id: int | None,
 ```python
 def to_latin(s: str) -> str          # o'zbek va rus kirillini lotinga
 def normalize(s: str) -> str         # kichik harf, to_latin, emoji/tinish belgilari olib tashlanadi, bo'shliqlar birlashadi
-def fingerprint(text: str) -> str    # sha256(normalize(text)) hex
+def fingerprint(text: str) -> str | None    # sha256(normalize(text)) hex; normalize bo'sh bo'lsa None
 def norm_title(s: str) -> str        # dublikat uchun lavozim nomi (normalize + daraja so'zlari kabi shovqinsiz)
 def norm_company(s: str | None) -> str  # LLC/MChJ/OOO kabi qo'shimchalarsiz; None -> ""
 def find_urls(text: str) -> list[str]   # matndagi http(s) havolalar

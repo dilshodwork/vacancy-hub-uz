@@ -58,9 +58,13 @@ def normalize(s: str) -> str:
     return _SPACE_RE.sub(" ", s).strip()
 
 
-def fingerprint(text: str) -> str:
-    """Normallashgan matnning SHA-256 izi (hex)."""
-    return hashlib.sha256(normalize(text).encode("utf-8")).hexdigest()
+def fingerprint(text: str) -> str | None:
+    """Normallashgan matnning SHA-256 izi (hex). Normallashgandan keyin bo'sh qoladigan matn
+    (faqat emoji/belgi) uchun None: sha256("") hamma bunday postlarda bir xil bo'lardi."""
+    norm = normalize(text)
+    if not norm:
+        return None
+    return hashlib.sha256(norm.encode("utf-8")).hexdigest()
 
 
 # Lavozim nomidagi shovqin so'zlar (daraja, "kerak" va h.k.)

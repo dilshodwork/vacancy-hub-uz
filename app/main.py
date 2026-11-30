@@ -14,7 +14,7 @@ from app.db import Database
 from app import hh_pipeline
 from app.sources.hh_api import HHAuthError, HHClient, HHError, HHRateLimited
 from app.llm.base import make_client
-from app.pipeline import process_item
+from app.pipeline import process_batch
 from app.publisher import publish_due, send_moderation_due
 from app import alerts, health, owner, promo, reports
 from telegram import Update
@@ -99,10 +99,8 @@ async def run(s: Settings):
             return False
 
         async def processor():
-            items = db.next_items(limit=5)
-            for it in items:
-                await process_item(db, it, llm, s)
-            return bool(items)
+            # har post alohida himoyalangan: kutilmagan xato attempts+1 va kechiktirish, 5 martadan keyin failed
+            return bool(await process_batch(db, llm, s, limit=5))
 
         async def moderation_sender():
             # MODERATION=false bo'lsa ham ishlaydi: foydalanuvchi o'zi yuborgan e'lonlar doim tasdiqdan o'tadi

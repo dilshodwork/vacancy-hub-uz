@@ -52,9 +52,19 @@ def candidates(db: Database, since: float, statuses: tuple[str, ...] | None = No
 
 
 async def process_item(db: Database, item: Item, llm: LLMClient, s: Settings, now: float | None = None) -> str:
-    """Bitta postni ishlaydi va item'ning yangi holatini qaytaradi."""
+    """Bitta postni ishlaydi va item'ning yangi holatini qaytaradi.
+
+    Hammasi-yoki-hech-narsa: vakansiyalar avval xotirada yig'iladi, keyin hamma add_vacancy va item holati
+    bitta tranzaksiyada yoziladi. O'rtada xato bo'lsa bazada yarim natija qolmaydi, qayta urinish
+    takroriy vakansiya (va AUTO rejimda ikki marta joylash) bermaydi."""
     now = now or time.time()
     since = now - s.dedup_days * 86400
+
+    if db.has_vacancies_for_item(item.id):
+        # oldingi urinish vakansiyalarni yozib bo'lgan: AI'ni qayta chaqirmaymiz, takror yozmaymiz
+        db.set_item_status(item.id, "accepted", "allaqachon ishlangan", now=now)
+        log.warning("Post allaqachon ishlangan, qayta ishlanmadi: %s", item.source_url)
+        return "accepted"
 
     ok, why = prefilter(item.text)
     if not ok:
@@ -99,6 +109,8 @@ async def process_item(db: Database, item: Item, llm: LLMClient, s: Settings, no
     refs = candidates(db, since, (REFERENCE_STATUS,))
     closed = candidates(db, now - s.closed_block_days * 86400, ("closed",))
     counts: dict[str, int] = {}
+    rows: list[dict] = []
+    hh_matches: list[tuple[DedupCandidate, DedupCandidate]] = []
     for raw in vacs:
         v = clean_vacancy(raw, post_text=item.text, links=item.links, source_channel=item.source,
                           single_vacancy=single)
@@ -114,7 +126,7 @@ async def process_item(db: Database, item: Item, llm: LLMClient, s: Settings, no
             dup = find_duplicate(cand, existing)
             if dup and dup.origin == HH:
                 status, reason = "duplicate", f"hh.uz nusxasi: {dup.url}"
-                _record_hh(db, cand, dup, now)
+                hh_matches.append((cand, dup))
             elif dup:
                 status, reason = "duplicate", "o'xshash vakansiya oxirgi kunlarda bor"
             elif closed and find_duplicate(cand, closed):
@@ -124,15 +136,46 @@ async def process_item(db: Database, item: Item, llm: LLMClient, s: Settings, no
                 ref = find_duplicate(cand, refs) if refs else None
                 if ref:   # hh.uz'da maoshsiz turibdi: TG posti chiqadi, HR moderatsiyada ko'radi
                     reason = f"hh.uz'da ham bor: {ref.url}"
-                    _record_hh(db, cand, ref, now)
+                    hh_matches.append((cand, ref))
                 existing.append(cand)
-        db.add_vacancy(item_id=item.id, data=v.model_dump(mode="json"), html=html, category=v.category.value,
-                       title_norm=tn, company_norm=cn, contact_hashes=ch, status=status, reason=reason, now=now)
+        rows.append(dict(item_id=item.id, data=v.model_dump(mode="json"), html=html, category=v.category.value,
+                         title_norm=tn, company_norm=cn, contact_hashes=ch, status=status, reason=reason, now=now))
         counts[status] = counts.get(status, 0) + 1
         log.info("Vakansiya '%s' -> %s (%s)", v.title, status, item.source_url)
 
-    db.set_item_status(item.id, "accepted", ", ".join(f"{k}:{n}" for k, n in counts.items()))
+    with db.transaction():
+        for row in rows:
+            db.add_vacancy(**row)
+        for tg, hh in hh_matches:
+            _record_hh(db, tg, hh, now)
+        db.set_item_status(item.id, "accepted", ", ".join(f"{k}:{n}" for k, n in counts.items()), now=now)
     return "accepted"
+
+
+def record_item_error(db: Database, item: Item, e: BaseException, now: float | None = None) -> str:
+    """process_item kutilmagan xato bersa: attempts+1 va kechiktirib qayta; MAX_ATTEMPTS dan keyin failed.
+    Shunda bitta "zaharli" post navbatni to'xtatmaydi va har 0.5 s da AI chaqiruvini yemaydi."""
+    now = now or time.time()
+    attempts = item.attempts + 1
+    if attempts >= MAX_ATTEMPTS:
+        db.set_item_status(item.id, "failed", f"kutilmagan xato, {attempts} marta: {e!r}"[:500], now=now)
+        log.error("Post %s marta xato berdi, tashlandi: %s (%r)", attempts, item.source_url, e)
+        return "failed"
+    delay = retry_delay(attempts - 1)
+    db.schedule_item_retry(item.id, attempts, now + delay, f"kutilmagan xato: {e!r}"[:500], now=now)
+    log.exception("Postni ishlashda kutilmagan xato, %.0f s dan keyin qayta: %s", delay, item.source_url)
+    return "new"
+
+
+async def process_batch(db: Database, llm: LLMClient, s: Settings, limit: int = 5, now: float | None = None) -> int:
+    """Navbatdagi postlarni ishlaydi; har biri alohida himoyalangan. Olingan postlar soni."""
+    items = db.next_items(limit=limit, now=now)
+    for it in items:
+        try:
+            await process_item(db, it, llm, s, now=now)
+        except Exception as e:
+            record_item_error(db, it, e, now=now)
+    return len(items)
 
 
 def _record_hh(db: Database, tg: DedupCandidate, hh: DedupCandidate, now: float):

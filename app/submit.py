@@ -25,51 +25,74 @@ DIRECT_SOURCE = "direct"
 DRAFT_TTL = 2 * 86400          # 2 kundan eski tugallanmagan forma unutiladi
 
 BTN_POST = "➕ Vakansiya joylash"
-BTN_MINE = "📋 Mening vakansiyalarim"
-BTN_HELP = "ℹ️ Qanday ishlaydi"
+BTN_MINE = "📋 Vakansiyalarim"
+BTN_HELP = "❓ Yordam"
+BTN_ALERT = "🔔 Ish qidiryapman"
 BTN_CANCEL = "❌ Bekor qilish"
 BTN_SKIP = "⏭ O'tkazib yuborish"
 BTN_PHONE = "📱 Raqamimni yuborish"
 BTN_LOCATION = "📍 Lokatsiyani yuborish"
 
+# Telefonlarda eski pastki klaviatura turibdi: eski yozuvlar ham o'sha tugmalar sifatida qabul qilinadi.
+LEGACY_BUTTONS = {
+    "🔔 Vakansiya obunasi": BTN_ALERT,
+    "📋 Mening vakansiyalarim": BTN_MINE,
+    "ℹ️ Qanday ishlaydi": BTN_HELP,
+}
+
+
+def canon_button(text: str) -> str:
+    """Eski menyu yozuvini yangisiga aylantiradi, boshqa matnni o'zgartirmaydi."""
+    return LEGACY_BUTTONS.get(text, text)
+
+
+# Tugmada emoji + qisqa nom (ikkitadan qatorda sig'sin), xulosada to'liq nom.
 CATEGORY_LABELS = [
-    ("it", "💻 IT va dasturlash"), ("design", "🎨 Dizayn"), ("marketing", "📣 Marketing va SMM"),
-    ("sales", "🛒 Savdo, mijozlar bilan ishlash"), ("finance", "📊 Moliya, buxgalteriya"), ("legal", "⚖️ Yuridik"),
-    ("hr_admin", "🗂 Ofis, HR, boshqaruv"), ("education", "📚 Ta'lim"), ("medicine", "🏥 Tibbiyot, farmatsevtika"),
-    ("construction", "🏗 Qurilish"), ("production", "🏭 Ishlab chiqarish"), ("logistics", "🚚 Logistika, haydovchi"),
-    ("service", "🍽 Xizmat ko'rsatish"), ("other", "📦 Boshqa"),
+    ("it", "💻 IT"), ("design", "🎨 Dizayn"), ("marketing", "📣 Marketing"),
+    ("sales", "🛒 Savdo"), ("finance", "📊 Moliya"), ("legal", "⚖️ Yuridik"),
+    ("hr_admin", "🗂 Ofis, HR"), ("education", "📚 Ta'lim"), ("medicine", "🏥 Tibbiyot"),
+    ("construction", "🏗 Qurilish"), ("production", "🏭 Ishlab chiqarish"), ("logistics", "🚚 Logistika"),
+    ("service", "🍽 Xizmat"), ("other", "📦 Boshqa"),
 ]
+CATEGORY_NAMES = {
+    "it": "IT va dasturlash", "design": "Dizayn", "marketing": "Marketing va SMM",
+    "sales": "Savdo, mijozlar bilan ishlash", "finance": "Moliya, buxgalteriya", "legal": "Yuridik",
+    "hr_admin": "Ofis, HR, boshqaruv", "education": "Ta'lim", "medicine": "Tibbiyot, farmatsevtika",
+    "construction": "Qurilish", "production": "Ishlab chiqarish", "logistics": "Logistika, haydovchi",
+    "service": "Xizmat ko'rsatish", "other": "Boshqa",
+}
 LEVEL_CHOICES = [("intern", "Stajyor"), ("junior", "Junior"), ("middle", "Middle"), ("senior", "Senior"),
-                 ("lead", "Lead / rahbar")]
+                 ("lead", "Lead")]
 FORMAT_CHOICES = [("office", "🏢 Ofisda"), ("remote", "🏠 Masofaviy"), ("hybrid", "🔀 Gibrid")]
+
+
+def plain_label(label: str) -> str:
+    """«🏠 Masofaviy» -> «Masofaviy» (tanlanganda emoji o'rniga ✅ qo'yiladi: tugmada bitta belgi)."""
+    head, _, tail = label.partition(" ")
+    return tail if tail and not any(ch.isalnum() for ch in head) else label
 EMPLOYMENT_CHOICES = [("full_time", "To'liq stavka"), ("part_time", "Yarim stavka"), ("shift", "Smenali"),
                       ("project", "Loyiha asosida"), ("internship", "Amaliyot")]
 CITY_CHOICES = [(c, c) for c in ("Toshkent", "Toshkent viloyati", "Samarqand", "Buxoro", "Andijon", "Namangan",
                                  "Farg'ona", "Qashqadaryo", "Navoiy", "Xorazm")]
 
 WELCOME = (
-    "Assalomu alaykum, {name}! 👋\n"
-    "<b>Vacancy Hub UZ</b> botiga xush kelibsiz.\n\n"
-    "Bu bot @{channel} kanalining yordamchisi. Kanalda O'zbekiston bo'yicha ochiq vakansiyalar har kuni "
-    "bir joyga yig'iladi va bir xil tartibda chiqadi: lavozim, maosh, manzil, talablar va aloqa.\n\n"
-    "🔔 <b>Ish qidiryapsizmi?</b>\n"
-    "O'zingiz haqida bir nechta savolga javob bering: soha, shahar, tajriba, maosh. Shunga mos yangi vakansiya "
-    "chiqishi bilan uni sizga shaxsan yuboraman.\n\n"
-    "➕ <b>Ish beruvchimisiz?</b>\n"
-    "Kompaniyangiz vakansiyasini <b>bepul</b> joylang. Savollarga javob berasiz, men e'lonni kanal uslubida "
-    "tayyorlab ko'rsataman, siz tasdiqlaysiz.\n\n"
-    "Pastdagi menyudan kerakli bo'limni tanlang."
+    "Assalomu alaykum, {name}.\n\n"
+    "@{channel} Telegram kanallaridagi ochiq vakansiyalarni bir joyga yig'adi, asosan Toshkent bo'yicha. "
+    "Har bir postda aloqa bo'ladi.\n\n"
+    "🔔 Ish qidirsangiz: mos vakansiya chiqqanda sizga yuboraman.\n"
+    "➕ Xodim kerak bo'lsa: e'loningizni bepul joylang."
 )
 HOW = (
-    "<b>Vakansiya qanday joylanadi</b>\n\n"
-    "1. «{btn}» tugmasini bosasiz.\n"
-    "2. Bot birma-bir so'raydi: lavozim, kompaniya, soha, maosh, shahar, manzil, ish sharoiti va aloqa. "
-    "Majburiy bo'lmagan savollarni o'tkazib yuborish mumkin.\n"
-    "3. Bot e'lon kanalda qanday ko'rinishini ko'rsatadi. Xato bo'lsa, istalgan qismini tahrirlaysiz.\n"
-    "4. «✅ Ha, joylansin» ni bosasiz. E'lon qisqa tekshiruvdan keyin @{channel} kanalida va guruhdagi o'z soha "
-    "bo'limida chiqadi, sizga havolasi yuboriladi.\n\n"
-    "Joylash bepul. Bir kunda {limit} tagacha e'lon berish mumkin.\n"
-    "Kamida bitta aloqa (telefon, Telegram yoki email) majburiy, nomzodlar sizga shu orqali yozadi."
+    "<b>Qanday ishlaydi</b>\n\n"
+    "<b>Ish qidiryapsizmi?</b>\n"
+    "«{alert}» ni bosing va 7 ta savolga javob bering: soha, shahar, daraja, maosh. Mos vakansiya kanalga "
+    "chiqsa, uni shu chatga yuboraman. Kuniga {cap} tagacha, obunani istalgan payt to'xtatasiz.\n\n"
+    "<b>Xodim kerakmi?</b>\n"
+    "«{btn}» ni bosing. {n} ta savol bor, lekin faqat lavozim, soha va aloqa majburiy, qolganini "
+    "o'tkazib yuborish mumkin. Oxirida e'lon qanday ko'rinishini ko'rasiz. Tekshiruvdan keyin u "
+    "@{channel} kanalida va guruhdagi soha bo'limida chiqadi, havolasini sizga yuboraman.\n\n"
+    "Joylash bepul. 24 soat ichida {limit} tagacha e'lon berish mumkin. "
+    "Aloqa sifatida telefon, Telegram, email yoki ariza havolasidan kamida bittasi kerak."
     "{support_line}"
 )
 
@@ -81,44 +104,46 @@ class Step:
     kind: str                     # text | choice | salary | city | location | list | phone | contacts
     optional: bool = True
     choices: list = field(default_factory=list)
-    skip_label: str = BTN_SKIP
+    skip_label: str = "O'tkazib yuborish"
     max_len: int = 300
     cols: int = 2
 
 
 STEPS: list[Step] = [
-    Step("title", "1/16. <b>Lavozim nomi</b>\nMasalan: <i>Sotuv menejeri</i>, <i>Python dasturchi</i>, <i>Kassir</i>",
+    Step("title", "<b>1/16 · Lavozim nomi</b>\nMasalan: <i>Sotuv menejeri</i>, <i>Python dasturchi</i>, <i>Kassir</i>",
          "text", optional=False, max_len=100),
-    Step("company", "2/16. <b>Kompaniya nomi</b>", "text", skip_label="⏭ Ko'rsatilmasin", max_len=100),
-    Step("category", "3/16. <b>Soha</b>\nVakansiya guruhda shu bo'limga tushadi.", "choice", optional=False,
+    Step("company", "<b>2/16 · Kompaniya nomi</b> (ixtiyoriy)", "text", skip_label="Ko'rsatilmasin", max_len=100),
+    Step("category", "<b>3/16 · Soha</b>\nE'lon guruhda shu bo'limga tushadi.", "choice", optional=False,
          choices=CATEGORY_LABELS),
-    Step("level", "4/16. <b>Daraja</b>", "choice", choices=LEVEL_CHOICES, cols=3),
-    Step("salary", "5/16. <b>Oylik maosh</b>\nMasalan: <i>6 000 000</i>, <i>5-8 mln</i>, <i>800$</i>, "
-                   "<i>6 mln dan</i>", "salary", choices=[("negotiable", "🤝 Kelishiladi")],
-         skip_label="⏭ Ko'rsatilmasin"),
-    Step("city", "6/16. <b>Shahar</b>\nTugmadan tanlang yoki yozing.", "city", choices=CITY_CHOICES,
-         skip_label="⏭ Shaharga bog'liq emas", max_len=60),
-    Step("address", "7/16. <b>Manzil</b>\nKo'cha, tuman yoki mo'ljalni yozing. Yoki pastdagi tugma bilan "
-                    "📍 lokatsiya yuboring.", "location", max_len=200),
-    Step("work_format", "8/16. <b>Ish formati</b>", "choice", choices=FORMAT_CHOICES, cols=3),
-    Step("employment_type", "9/16. <b>Bandlik</b>", "choice", choices=EMPLOYMENT_CHOICES),
-    Step("schedule", "10/16. <b>Ish vaqti</b>\nMasalan: <i>Du-Ju, 9:00-18:00</i>", "text", max_len=120),
-    Step("experience", "11/16. <b>Tajriba</b>\nMasalan: <i>1 yildan</i>, <i>talab qilinmaydi</i>", "text", max_len=120),
-    Step("requirements", "12/16. <b>Talablar</b>\nHar birini yangi qatordan yozing.", "list"),
-    Step("responsibilities", "13/16. <b>Vazifalar</b>\nHar birini yangi qatordan yozing.", "list"),
-    Step("conditions", "14/16. <b>Sharoitlar</b>\nMasalan: rasmiy ishga joylashish, tushlik, bonuslar. "
+    Step("level", "<b>4/16 · Daraja</b> (ixtiyoriy)", "choice", choices=LEVEL_CHOICES, cols=3),
+    Step("salary", "<b>5/16 · Oylik maosh</b> (ixtiyoriy)\nMasalan: <i>6 000 000</i>, <i>5-8 mln</i>, <i>800$</i>, "
+                   "<i>6 mln dan</i>", "salary", choices=[("negotiable", "Kelishiladi")],
+         skip_label="Ko'rsatilmasin"),
+    Step("city", "<b>6/16 · Shahar</b> (ixtiyoriy)\nTugmadan tanlang yoki yozing.", "city", choices=CITY_CHOICES,
+         skip_label="Shaharga bog'liq emas", max_len=60),
+    Step("address", "<b>7/16 · Manzil</b> (ixtiyoriy)\nKo'cha, tuman yoki mo'ljalni yozing, yoki lokatsiya "
+                    "yuboring.", "location", max_len=200),
+    Step("work_format", "<b>8/16 · Ish formati</b> (ixtiyoriy)", "choice", choices=FORMAT_CHOICES, cols=3),
+    Step("employment_type", "<b>9/16 · Bandlik</b> (ixtiyoriy)", "choice", choices=EMPLOYMENT_CHOICES),
+    Step("schedule", "<b>10/16 · Ish vaqti</b> (ixtiyoriy)\nMasalan: <i>Du-Ju, 9:00-18:00</i>", "text", max_len=120),
+    Step("experience", "<b>11/16 · Tajriba</b> (ixtiyoriy)\nMasalan: <i>1 yildan</i>, <i>talab qilinmaydi</i>",
+         "text", max_len=120),
+    Step("requirements", "<b>12/16 · Talablar</b> (ixtiyoriy)\nHar birini yangi qatordan yozing.", "list"),
+    Step("responsibilities", "<b>13/16 · Vazifalar</b> (ixtiyoriy)\nHar birini yangi qatordan yozing.", "list"),
+    Step("conditions", "<b>14/16 · Sharoitlar</b> (ixtiyoriy)\nMasalan: rasmiy ishga olish, tushlik, bonus. "
                        "Har birini yangi qatordan yozing.", "list"),
-    Step("phone", "15/16. <b>Telefon raqam</b>\nNomzodlar shu raqamga qo'ng'iroq qiladi. Raqamni yozing yoki "
-                  "pastdagi tugmani bosing.", "phone"),
-    Step("contacts", "16/16. <b>Telegram, email yoki ariza havolasi</b>\nMasalan: <i>@hr_kompaniya</i>, "
-                     "<i>hr@kompaniya.uz</i>. Bir nechtasini vergul bilan yozish mumkin.", "contacts"),
+    Step("phone", "<b>15/16 · Telefon raqam</b>\nRaqamni yozing yoki pastdagi tugmani bosing. "
+                  "Aloqadan kamida bittasi majburiy: telefon, Telegram yoki email.", "phone"),
+    Step("contacts", "<b>16/16 · Telegram, email yoki ariza havolasi</b>\nMasalan: <i>@hr_kompaniya</i>, "
+                     "<i>hr@kompaniya.uz</i>. Bir nechtasini vergul bilan yozing. Telefon yozgan bo'lsangiz, "
+                     "o'tkazib yuborish mumkin.", "contacts"),
 ]
 STEP = {s.key: s for s in STEPS}
 EDIT_LABELS = [("title", "Lavozim"), ("company", "Kompaniya"), ("category", "Soha"), ("level", "Daraja"),
                ("salary", "Maosh"), ("city", "Shahar"), ("address", "Manzil"), ("work_format", "Format"),
                ("employment_type", "Bandlik"), ("schedule", "Ish vaqti"), ("experience", "Tajriba"),
                ("requirements", "Talablar"), ("responsibilities", "Vazifalar"), ("conditions", "Sharoitlar"),
-               ("phone", "Telefon"), ("contacts", "Telegram/email")]
+               ("phone", "Telefon"), ("contacts", "Telegram")]
 PREVIEW = "preview"
 
 
@@ -127,9 +152,6 @@ class InputError(ValueError):
 
 
 # ================================================================ klaviaturalar
-
-BTN_ALERT = "🔔 Vakansiya obunasi"
-
 
 def main_menu() -> ReplyKeyboardMarkup:
     return ReplyKeyboardMarkup([[BTN_ALERT, BTN_POST], [BTN_MINE, BTN_HELP]], resize_keyboard=True, is_persistent=True)
@@ -166,9 +188,9 @@ def inline_for(step: Step) -> InlineKeyboardMarkup | None:
 
 def preview_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([
-        [InlineKeyboardButton("✅ Ha, joylansin", callback_data="sub:ok")],
+        [InlineKeyboardButton("✅ Tekshiruvga yuborish", callback_data="sub:ok")],
         [InlineKeyboardButton("✏️ Tahrirlash", callback_data="sub:edit"),
-         InlineKeyboardButton("❌ Yo'q", callback_data="sub:no")],
+         InlineKeyboardButton("Bekor qilish", callback_data="sub:no")],
     ])
 
 
@@ -181,7 +203,7 @@ def edit_keyboard() -> InlineKeyboardMarkup:
             row = []
     if row:
         rows.append(row)
-    rows.append([InlineKeyboardButton("⬅️ Prevyuga qaytish", callback_data="sub:back")])
+    rows.append([InlineKeyboardButton("← Orqaga", callback_data="sub:back")])
     return InlineKeyboardMarkup(rows)
 
 
@@ -251,6 +273,21 @@ def parse_list(text: str) -> list[str]:
 EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 URL_RE = re.compile(r"https?://\S+", re.IGNORECASE)
 
+# Bizning kanal, guruh va bot aloqa hisoblanmaydi (Public.__init__ sozlamadan to'ldiradi).
+OWN_USERNAMES: set[str] = {"vacancyhub_uz", "vacancyhub_chat", "vacancyhubuzbot"}
+
+
+def register_own_usernames(*names: str | None):
+    for n in names:
+        n = (n or "").strip().lstrip("@").lower()
+        if n and not n.lstrip("-").isdigit():
+            OWN_USERNAMES.add(n)
+
+
+def _is_own(name: str) -> bool:
+    n = name.lstrip("@").lower()
+    return n in OWN_USERNAMES or n.endswith("bot")
+
 
 def parse_contacts(text: str) -> dict:
     t = text or ""
@@ -268,6 +305,11 @@ def parse_contacts(text: str) -> dict:
         name = _tg_username(tok)
         if name:
             tg.append("@" + name)
+    own = [x for x in tg if _is_own(x)]
+    tg = [x for x in tg if not _is_own(x)]
+    if own and not (emails or tg or links):
+        raise InputError("Bu bizning kanal yoki bot, nomzodlar sizga u orqali yoza olmaydi. O'zingizning "
+                         "Telegram username'ingizni yozing, masalan: @hr_kompaniya")
     if not (emails or tg or links):
         raise InputError("Telegram (@username), email yoki havolani tanib bo'lmadi. Masalan: @hr_kompaniya")
     return {"telegram_contacts": list(dict.fromkeys(tg)), "emails": list(dict.fromkeys(emails)),
@@ -387,18 +429,25 @@ def submit(db: Database, s: Settings, user, d: dict, now: float | None = None) -
     html_text = render_preview(d, s)
     uname = getattr(user, "username", None)
     plain = re.sub(r"<[^>]+>", "", html_text)
-    db.add_item(source=DIRECT_SOURCE, source_key=f"direct:{user.id}:{int(now * 1000)}",
-                source_url=f"tg://user?id={user.id}", text=plain, links=[], fingerprint=None)
-    item_id = db.conn.execute("SELECT max(id) FROM items WHERE source=?", (DIRECT_SOURCE,)).fetchone()[0]
-    db.set_item_status(item_id, "accepted", "to'g'ridan-to'g'ri e'lon", now=now)
     who = f"{user.full_name}" + (f" (@{uname})" if uname else "") + f", id {user.id}"
     data = v.model_dump(mode="json")
-    vid = db.add_vacancy(item_id=item_id, data=data, html=html_text, category=v.category.value,
-                         title_norm=norm_title(v.title), company_norm=norm_company(v.company),
-                         contact_hashes=contact_hashes(v), status="pending_moderation",
-                         reason=f"to'g'ridan-to'g'ri: {who}", now=now)
-    db.update_vacancy(vid, submitter_id=user.id, now=now)
-    db.delete_draft(user.id)
+    with db.transaction():   # item, vakansiya va forma o'chishi birga: yarim yozuv qolmaydi
+        base_key, item_id = f"direct:{user.id}:{int(now * 1000)}", None
+        for n in range(5):   # bir millisekundda ikkinchi e'lon: kalitga qo'shimcha, boshqa item'ga bog'lanmaydi
+            item_id = db.add_item(source=DIRECT_SOURCE, source_key=base_key + (f":{n}" if n else ""),
+                                  source_url=f"tg://user?id={user.id}", text=plain, links=[], fingerprint=None,
+                                  now=now)
+            if item_id is not None:
+                break
+        if item_id is None:
+            raise RuntimeError(f"direct item yozilmadi (takroriy kalit), user {user.id}")
+        db.set_item_status(item_id, "accepted", "to'g'ridan-to'g'ri e'lon", now=now)
+        vid = db.add_vacancy(item_id=item_id, data=data, html=html_text, category=v.category.value,
+                             title_norm=norm_title(v.title), company_norm=norm_company(v.company),
+                             contact_hashes=contact_hashes(v), status="pending_moderation",
+                             reason=f"to'g'ridan-to'g'ri: {who}", now=now)
+        db.update_vacancy(vid, submitter_id=user.id, now=now)
+        db.delete_draft(user.id)
     return vid
 
 
@@ -408,22 +457,23 @@ def limit_reached(db: Database, s: Settings, user_id: int, now: float | None = N
 
 # ================================================================ "Mening vakansiyalarim"
 
-OWN_STATUS = {"pending_moderation": "⏳ tekshiruvda", "approved": "⏳ joylanmoqda", "published": "✅ kanalda",
-              "rejected": "❌ rad etildi", "closed": "🔒 yopilgan", "withdrawn": "↩️ bekor qilingan",
-              "publish_failed": "⚠️ joylanmadi"}
+OWN_STATUS = {"pending_moderation": "tekshiruvda", "approved": "joylanmoqda", "published": "kanalda",
+              "rejected": "rad etildi", "closed": "yopilgan", "withdrawn": "bekor qilingan",
+              "publish_failed": "joylanmadi"}
+
+
+def my_item(db: Database, s: Settings, v) -> tuple[str, InlineKeyboardMarkup | None]:
+    f = db.vacancy_facts_of(v.id)
+    title = html.escape(f.get("title") or v.data.get("title") or "Vakansiya", quote=False)
+    line = f"<b>{title}</b>\nHolati: {OWN_STATUS.get(v.status, v.status)}"
+    kb = None
+    if v.status == "published" and v.channel_msg_id:
+        line += f'\n<a href="https://t.me/{s.channel_username}/{v.channel_msg_id}">Kanalda ko\'rish</a>'
+        kb = InlineKeyboardMarkup([[InlineKeyboardButton("Xodim topildi, yopish", callback_data=f"cls:ask:{v.id}")]])
+    elif v.status in ("pending_moderation", "approved"):
+        kb = InlineKeyboardMarkup([[InlineKeyboardButton("Qaytarib olish", callback_data=f"own:wd:{v.id}")]])
+    return line, kb
 
 
 def my_list(db: Database, s: Settings, user_id: int) -> list[tuple[str, InlineKeyboardMarkup | None]]:
-    out = []
-    for v in db.user_vacancies(user_id):
-        f = db.vacancy_facts_of(v.id)
-        title = html.escape(f.get("title") or v.data.get("title") or "Vakansiya", quote=False)
-        line = f"💼 <b>{title}</b>\nHolati: {OWN_STATUS.get(v.status, v.status)}"
-        kb = None
-        if v.status == "published" and v.channel_msg_id:
-            line += f'\n<a href="https://t.me/{s.channel_username}/{v.channel_msg_id}">Kanalda ko\'rish</a>'
-            kb = InlineKeyboardMarkup([[InlineKeyboardButton("🗑 Xodim topildi, yopish", callback_data=f"cls:do:{v.id}")]])
-        elif v.status in ("pending_moderation", "approved"):
-            kb = InlineKeyboardMarkup([[InlineKeyboardButton("↩️ Bekor qilish", callback_data=f"own:wd:{v.id}")]])
-        out.append((line, kb))
-    return out
+    return [my_item(db, s, v) for v in db.user_vacancies(user_id)]

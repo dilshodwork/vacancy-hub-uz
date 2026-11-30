@@ -40,7 +40,7 @@ LEVEL_TAGS = {
 FORMAT_LABELS = {
     WorkFormat.office: "Ofisda",
     WorkFormat.remote: "Masofaviy",
-    WorkFormat.hybrid: "Gibrid (ofis + masofaviy)",
+    WorkFormat.hybrid: "Gibrid",
 }
 FORMAT_TAGS = {
     WorkFormat.office: "#ofisda",
@@ -299,6 +299,67 @@ def _href(url: str | None) -> str | None:
     return url
 
 
+def work_line(v: Vacancy) -> str | None:
+    """Format va bandlik bitta qatorda: 'Ofisda · To'liq stavka'."""
+    parts = [FORMAT_LABELS.get(v.work_format) if v.work_format else None,
+             EMPLOYMENT_LABELS.get(v.employment_type) if v.employment_type else None]
+    parts = [p for p in parts if p]
+    return " · ".join(parts) if parts else None
+
+
+ATTRIBUTION = "Murojaatda Vacancy Hub'dan topganingizni ayting."
+APPLY_LABEL = "Ariza topshirish"
+WRITE_LABEL = "Telegramda yozish"
+HH_LABEL = "hh.uz'da ochish"
+ALERT_LABEL = "🔔 Mos vakansiyalarga obuna bo'lish"
+
+_USERNAME_RE = re.compile(r"@([A-Za-z][A-Za-z0-9_]{3,31})")
+
+
+def _button_url(url: str | None) -> str | None:
+    """Inline tugma faqat http(s) havolani oladi (tel:, mailto: emas)."""
+    u = (url or "").strip()
+    if re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*:(?!\d)", u) and not u.lower().startswith(("http://", "https://")):
+        return None     # mailto:, tel:, tg: va boshqalar
+    p = _parse_url(u)
+    if p is None or "." not in (p.hostname or ""):
+        return None
+    return u if "://" in u else "https://" + u
+
+
+def post_buttons(data: dict, *, bot_username: str | None = None,
+                 hh_url: str | None = None) -> list[list[tuple[str, str]]]:
+    """Post ostidagi tugmalar: [(matn, url)] qatorlari, har qatorda bitta (telefonda kesilmaydi).
+
+    1) hh kartasi: hh.uz sahifasi. Aks holda birinchi ariza havolasi, bo'lmasa birinchi
+       Telegram aloqasi. Faqat telefon yoki email bo'lsa ariza tugmasi yo'q.
+    2) Botda obuna (?start=alert), bot nomi ma'lum bo'lsa."""
+    rows: list[list[tuple[str, str]]] = []
+    first: tuple[str, str] | None = None
+    if hh_url:
+        u = _button_url(hh_url)
+        if u:
+            first = (HH_LABEL, u)
+    else:
+        for link in _clean_list(data.get("apply_links")):
+            u = _button_url(link)
+            if u:
+                first = (APPLY_LABEL, u)
+                break
+        if first is None:
+            for t in _clean_list(data.get("telegram_contacts")):
+                m = _USERNAME_RE.fullmatch(_telegram(t) if not t.startswith("@") else t)
+                if m:
+                    first = (WRITE_LABEL, f"https://t.me/{m.group(1)}")
+                    break
+    if first:
+        rows.append([first])
+    bu = (bot_username or "").strip().lstrip("@")
+    if bu:
+        rows.append([(ALERT_LABEL, f"https://t.me/{bu}?start=alert")])
+    return rows
+
+
 def _join(items: list[str]) -> str | None:
     return ", ".join(items) if items else None
 
@@ -318,7 +379,7 @@ def _render(ctx: dict, template: str = TEMPLATE_NAME) -> str:
 HH_TEMPLATE_NAME = "hh_vacancy.html.j2"
 
 
-def render_hh_card(v: Vacancy, *, url: str, salary_label: str = "Oylik", salary_note: str | None = None,
+def render_hh_card(v: Vacancy, *, url: str, salary_label: str = "Maosh", salary_note: str | None = None,
                    schedule: str | None = None, skills: list[str] | tuple = (), address: str | None = None,
                    city_names: tuple[str, ...] = ()) -> str:
     """hh.uz vakansiyasining qisqa kartasi (AI'siz). Ko'nikmalar ko'pi bilan 8 ta, asl holicha.
@@ -338,8 +399,7 @@ def render_hh_card(v: Vacancy, *, url: str, salary_label: str = "Oylik", salary_
         "salary": format_salary(v),
         "salary_note": _clean(salary_note),
         "location": location,
-        "work_format": FORMAT_LABELS.get(v.work_format) if v.work_format else None,
-        "employment": EMPLOYMENT_LABELS.get(v.employment_type) if v.employment_type else None,
+        "work_line": work_line(v),
         "schedule": _clean(schedule),
         "experience": _clean(v.experience),
         "skills": ", ".join(sk) if sk else None,
@@ -421,7 +481,7 @@ def render_vacancy(v: Vacancy, *, source_url: str | None, show_source: bool,
     """Telegram HTML post. Bo'sh qatorlar chiqmaydi, ketma-ket ikki bo'sh qator yo'q,
     uzunlik <= 4096 (UTF-16 birliklarida, teglar bilan birga sanaladi).
 
-    Ariza havolalaridan faqat birinchisi chiqadi (bitta '🔗 Ariza topshirish' qatori)."""
+    Ariza havolalaridan faqat birinchisi chiqadi (bitta 'Ariza: havola' qatori)."""
     title = _clean(v.title) or "Vakansiya"
     phones = _clean_list(v.phones)
     telegram = [_telegram(t) for t in _clean_list(v.telegram_contacts)]
@@ -436,19 +496,18 @@ def render_vacancy(v: Vacancy, *, source_url: str | None, show_source: bool,
         "location": _location(v),
         "landmark": _clean(v.landmark),
         "map_url": map_link(v, list(post_urls or ()), map_provider),
-        "work_format": FORMAT_LABELS.get(v.work_format) if v.work_format else None,
-        "employment": EMPLOYMENT_LABELS.get(v.employment_type) if v.employment_type else None,
+        "work_line": work_line(v),
         "schedule": _clean(v.schedule),
         "experience": _clean(v.experience),
         "requirements": _clean_list(v.requirements),
         "responsibilities": _clean_list(v.responsibilities),
         "conditions": _clean_list(v.conditions),
-        "phones": _join(phones),
-        "telegram": _join(telegram),
+        "contacts": _join(phones + telegram),
         "emails": _join(emails),
         "apply_url": _href(apply_links[0]) if apply_links else None,
         "deadline": _clean(v.deadline),
         "source_url": _clean(source_url) if show_source else None,
+        "attribution": ATTRIBUTION if (phones or telegram or emails or apply_links) else None,
         "tags": hashtags(v),
     }
 
