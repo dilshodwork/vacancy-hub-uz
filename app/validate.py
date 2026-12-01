@@ -194,14 +194,20 @@ def _city_if_stated(city: str | None, norm_text: str) -> str | None:
 
 
 def clean_vacancy(v: Vacancy, *, post_text: str, links: list[str], source_channel: str,
-                  single_vacancy: bool) -> Vacancy:
-    """AI o'ylab topgan kontaktlarni olib tashlaydi, oylik va ro'yxatlarni tuzatadi."""
+                  single_vacancy: bool, known_channels=()) -> Vacancy:
+    """AI o'ylab topgan kontaktlarni olib tashlaydi, oylik va ro'yxatlarni tuzatadi.
+    known_channels: biz kuzatadigan boshqa manba kanallar va o'z kanalimiz. Ular (va ularning
+    bot/admin/chat akkauntlari) aloqa hisoblanmaydi: e'londa ko'pincha «yana ishlar: @boshqa_kanal» bo'ladi."""
     post_text = post_text or ""
     links = list(links or [])
     combined = post_text + "\n" + "\n".join(links)
     combined_low = combined.lower()
     combined_key = re.sub(r"(?:https?://)?(?:www\.)?", "", combined_low)
     src = (_tg_username(source_channel or "") or (source_channel or "").lstrip("@")).lower()
+    others = {str(k).lstrip("@").lower() for k in known_channels or () if k}
+
+    def is_channel(name: str) -> bool:
+        return _is_source(name, src) or any(_is_source(name, o) for o in others)
 
     # Telefon: 9 raqamli milliy qism asl matn (yoki havola) raqamlarida bo'lishi shart
     digit_pools = [re.sub(r"\D", "", post_text)] + [re.sub(r"\D", "", u) for u in links]
@@ -217,7 +223,7 @@ def clean_vacancy(v: Vacancy, *, post_text: str, links: list[str], source_channe
     tgs: list[str] = []
     for raw in v.telegram_contacts:
         name = _tg_username(raw) if isinstance(raw, str) else None
-        if not name or _is_source(name, src) or not _tg_in_text(name, combined):
+        if not name or is_channel(name) or not _tg_in_text(name, combined):
             continue
         if name.lower() not in {t[1:].lower() for t in tgs}:
             tgs.append("@" + name)
@@ -238,7 +244,7 @@ def clean_vacancy(v: Vacancy, *, post_text: str, links: list[str], source_channe
         if not key or key not in combined_key:
             continue
         name = _tg_username(u) if re.match(r"^(?:https?://)?(?:t|telegram)\.me/", u, re.I) else None
-        if name and _is_source(name, src):
+        if name and is_channel(name):
             continue
         if not re.match(r"^https?://", u, re.IGNORECASE):
             u = "https://" + u

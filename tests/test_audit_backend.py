@@ -630,3 +630,21 @@ async def test_stale_moderation_reminder_silent_when_queue_empty(db):
     bot = Bot()
     assert await remind_stale_moderation(bot, db, settings(), now=NOW + DAY) is False
     assert bot.sent == []
+
+
+# ================================================================ 30a. boshqa manba kanallar aloqa emas
+
+def test_known_channels_are_not_contacts():
+    from app.validate import clean_vacancy
+    text = ("Sotuvchi kerak. Murojaat: @hr_contact_1. Yana ishlar: @ishbor, e'lon berish: @ishbor_bot, "
+            "https://t.me/ishbor_admin va bizning kanal @vacancyhub_uz. Ariza bot: @MudarrisHR_bot")
+    raw = Vacancy(title="Sotuvchi", category="sales",
+                  telegram_contacts=["@hr_contact_1", "@ishbor", "@ishbor_bot", "@vacancyhub_uz", "@MudarrisHR_bot"],
+                  apply_links=["https://t.me/ishbor_admin"])
+    v = clean_vacancy(raw, post_text=text, links=[], source_channel="kanal_a", single_vacancy=True,
+                      known_channels=["ishbor", "Kanal_B", "vacancyhub_uz"])
+    assert v.telegram_contacts == ["@hr_contact_1", "@MudarrisHR_bot"]   # ish beruvchining boti qoladi
+    assert v.apply_links == []
+    # known_channels berilmasa avvalgidek
+    v2 = clean_vacancy(raw, post_text=text, links=[], source_channel="kanal_a", single_vacancy=True)
+    assert "@ishbor" in v2.telegram_contacts

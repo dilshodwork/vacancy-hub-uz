@@ -46,3 +46,11 @@ def test_bad_values(monkeypatch):
         load_settings(need_telegram=False, env_file=None)
     msg = str(e.value)
     assert "LLM_PROVIDER noto'g'ri" in msg and "ADMIN_IDS" in msg and "POLL_INTERVAL_SECONDS" in msg
+
+
+def test_moderation_cards_go_to_all_admins(monkeypatch):
+    for k, v in {"BOT_TOKEN": "t", "CHANNEL_ID": "@k", "GROUP_ID": "-100", "ADMIN_IDS": "5, 6, 5",
+                 "LLM_PROVIDER": "gemini", "GEMINI_API_KEY": "x"}.items():
+        monkeypatch.setenv(k, v)
+    s = load_settings(env_file=None)
+    assert s.moderation_chat_ids == [5, 6]

@@ -182,7 +182,8 @@ def load_settings(*, need_telegram: bool = True, need_llm: bool = True, env_file
         else:
             problems.append("PROMO_TIME SS:DD ko'rinishida bo'lishi kerak (masalan 10:00)")
     s.owner_username = (e("OWNER_USERNAME") or "").strip().lstrip("@")
-    s.moderation_chat_ids = [s.admin_chat_id] if s.admin_chat_id else []
+    # moderatsiya kartalari: ADMIN_CHAT_ID va barcha adminlar (egasi keyin owner.apply_admin bilan qo'shiladi)
+    s.moderation_chat_ids = list(dict.fromkeys(([s.admin_chat_id] if s.admin_chat_id else []) + list(s.admin_ids)))
     su = (e("SUPPORT_USERNAME") or "").strip().lstrip("@")
     if su:
         s.support_username = su

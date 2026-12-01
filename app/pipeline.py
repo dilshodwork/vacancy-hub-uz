@@ -111,9 +111,10 @@ async def process_item(db: Database, item: Item, llm: LLMClient, s: Settings, no
     counts: dict[str, int] = {}
     rows: list[dict] = []
     hh_matches: list[tuple[DedupCandidate, DedupCandidate]] = []
+    known = [r["username"] for r in db.list_sources()] + [s.channel_username]
     for raw in vacs:
         v = clean_vacancy(raw, post_text=item.text, links=item.links, source_channel=item.source,
-                          single_vacancy=single)
+                          single_vacancy=single, known_channels=known)
         tn, cn, ch = norm_title(v.title), norm_company(v.company), contact_hashes(v)
         html = render_vacancy(v, source_url=item.source_url, show_source=s.show_source,
                               map_provider=s.map_provider, post_urls=urls)
