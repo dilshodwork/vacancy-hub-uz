@@ -97,7 +97,7 @@ def test_to_vacancy_and_card():
     assert m.salary_currency.value == "UZS" and m.apply_links == ["https://hh.uz/vacancy/140000001"]
     html = hh_pipeline.render_card(v, m)
     assert html.startswith("<b>Python-разработчик</b>\nExpress24\n")          # nom o'zgartirilmagan
-    assert "8 000 000 – 12 000 000 so'm (qo'lga)\n<b>Joy:</b>" in html     # har maydon o'z qatorida
+    assert "8 000 000 – 12 000 000 so'm (qo'lga)\n📍 <b>Joy:</b>" in html     # har maydon o'z qatorida
     assert "Ташкент, улица Амира Темура, 1" in html and "Toshkent, Ташкент" not in html
     assert "Ko'nikmalar:</b> Python, Django, PostgreSQL" in html
     assert '<a href="https://hh.uz/vacancy/140000001">hh.uz</a>' in html

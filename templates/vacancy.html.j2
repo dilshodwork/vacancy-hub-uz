@@ -3,7 +3,8 @@
 
   Feed va bildirishnomada faqat 1-2 qator ko'rinadi, shuning uchun birinchi qator lavozim,
   ikkinchisi kompaniya. Keyin qisqa faktlar (maosh, joy, format), uzun ro'yxatlar pastda.
-  Emoji yo'q: yorliqlar so'z bilan, qalin. Ariza va obuna tugmalari post ostida
+  Emoji kam va o'z joyida (Dilshod 2026-12-01): faqat fakt qatorlari va bo'lim sarlavhalarida,
+  qatorga bittadan; 1-2 qator (lavozim, kompaniya) emojisiz. Ariza va obuna tugmalari post ostida
   (render.post_buttons, publisher.py).
 
   Qoidalar:
@@ -24,58 +25,58 @@
 {% endif %}
 
 {% if salary %}
-<b>Maosh:</b> {{ salary|esc }}
+💰 <b>Maosh:</b> {{ salary|esc }}
 {% endif %}
 {% if location %}
-<b>Joy:</b> {{ location|esc }}{{ (' · <a href="' ~ map_url|esc ~ '">xarita</a>') if map_url else '' }}
+📍 <b>Joy:</b> {{ location|esc }}{{ (' · <a href="' ~ map_url|esc ~ '">xarita</a>') if map_url else '' }}
 {% elif map_url %}
-<b>Joy:</b> <a href="{{ map_url|esc }}">xaritada ko'rish</a>
+📍 <b>Joy:</b> <a href="{{ map_url|esc }}">xaritada ko'rish</a>
 {% endif %}
 {% if landmark %}
-<b>Mo'ljal:</b> {{ landmark|esc }}
+🧭 <b>Mo'ljal:</b> {{ landmark|esc }}
 {% endif %}
 {% if work_line %}
-<b>Format:</b> {{ work_line|esc }}
+🏢 <b>Format:</b> {{ work_line|esc }}
 {% endif %}
 {% if schedule %}
-<b>Ish vaqti:</b> {{ schedule|esc }}
+🕘 <b>Ish vaqti:</b> {{ schedule|esc }}
 {% endif %}
 {% if experience %}
-<b>Tajriba:</b> {{ experience|esc }}
+🎓 <b>Tajriba:</b> {{ experience|esc }}
 {% endif %}
 
 {% if requirements %}
-<b>Talablar</b>
+📌 <b>Talablar</b>
 {% for item in requirements %}
 • {{ item|esc }}
 {% endfor %}
 {% endif %}
 
 {% if responsibilities %}
-<b>Vazifalar</b>
+🛠 <b>Vazifalar</b>
 {% for item in responsibilities %}
 • {{ item|esc }}
 {% endfor %}
 {% endif %}
 
 {% if conditions %}
-<b>Sharoitlar</b>
+🎁 <b>Sharoitlar</b>
 {% for item in conditions %}
 • {{ item|esc }}
 {% endfor %}
 {% endif %}
 
 {% if contacts %}
-<b>Aloqa:</b> {{ contacts|esc }}
+📞 <b>Aloqa:</b> {{ contacts|esc }}
 {% endif %}
 {% if emails %}
-<b>Email:</b> {{ emails|esc }}
+✉️ <b>Email:</b> {{ emails|esc }}
 {% endif %}
 {% if apply_url %}
-<b>Ariza:</b> <a href="{{ apply_url|esc }}">havola</a>
+📝 <b>Ariza:</b> <a href="{{ apply_url|esc }}">havola</a>
 {% endif %}
 {% if deadline %}
-<b>Muddat:</b> {{ deadline|esc }}
+⏳ <b>Muddat:</b> {{ deadline|esc }}
 {% endif %}
 {% if source_url %}
 <a href="{{ source_url|esc }}">Manba</a>

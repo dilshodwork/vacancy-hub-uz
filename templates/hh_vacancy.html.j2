@@ -13,24 +13,24 @@
 {% endif %}
 
 {% if salary %}
-<b>{{ salary_label }}:</b> {{ salary|esc }}{{ (' (' ~ salary_note|esc ~ ')') if salary_note else '' }}
+💰 <b>{{ salary_label }}:</b> {{ salary|esc }}{{ (' (' ~ salary_note|esc ~ ')') if salary_note else '' }}
 {% endif %}
 {% if location %}
-<b>Joy:</b> {{ location|esc }}
+📍 <b>Joy:</b> {{ location|esc }}
 {% endif %}
 {% if work_line %}
-<b>Format:</b> {{ work_line|esc }}
+🏢 <b>Format:</b> {{ work_line|esc }}
 {% endif %}
 {% if schedule %}
-<b>Ish jadvali:</b> {{ schedule|esc }}
+🕘 <b>Ish jadvali:</b> {{ schedule|esc }}
 {% endif %}
 {% if experience %}
-<b>Tajriba:</b> {{ experience|esc }}
+🎓 <b>Tajriba:</b> {{ experience|esc }}
 {% endif %}
 {% if skills %}
-<b>Ko'nikmalar:</b> {{ skills|esc }}
+🧩 <b>Ko'nikmalar:</b> {{ skills|esc }}
 {% endif %}
 
-<b>Batafsil va ariza:</b> <a href="{{ url|esc }}">hh.uz</a>
+🔗 <b>Batafsil va ariza:</b> <a href="{{ url|esc }}">hh.uz</a>
 
 {{ tags|esc }}
