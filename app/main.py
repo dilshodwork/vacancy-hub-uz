@@ -15,7 +15,7 @@ from app import hh_pipeline
 from app.sources.hh_api import HHAuthError, HHClient, HHError, HHRateLimited
 from app.llm.base import make_client
 from app.pipeline import process_batch
-from app.publisher import publish_due, send_moderation_due
+from app.publisher import publish_due, remind_stale_moderation, send_moderation_due
 from app import alerts, health, owner, promo, reports
 from telegram import Update
 from app.sources.telegram_web import RateLimited, TelegramWebError, fetch_new_posts
@@ -106,6 +106,10 @@ async def run(s: Settings):
             # MODERATION=false bo'lsa ham ishlaydi: foydalanuvchi o'zi yuborgan e'lonlar doim tasdiqdan o'tadi
             return bool(await send_moderation_due(app.bot, db, s))
 
+        async def moderation_reminder():
+            await remind_stale_moderation(app.bot, db, s)
+            return False
+
         async def publisher():
             return bool(await publish_due(app.bot, db, s))
 
@@ -168,6 +172,7 @@ async def run(s: Settings):
             asyncio.create_task(loop_forever("collector", collector, s.poll_interval_seconds, stop)),
             asyncio.create_task(loop_forever("processor", processor, 5, stop)),
             asyncio.create_task(loop_forever("moderation_sender", moderation_sender, 5, stop)),
+            asyncio.create_task(loop_forever("moderation_reminder", moderation_reminder, 600, stop)),
             asyncio.create_task(loop_forever("publisher", publisher, 5, stop)),
             asyncio.create_task(loop_forever("cleanup", cleanup, 6 * 3600, stop)),
             asyncio.create_task(loop_forever("reports", report_sender, 30, stop)),

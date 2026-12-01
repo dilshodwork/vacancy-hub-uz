@@ -3,23 +3,30 @@ import asyncio
 import datetime as dtm
 import html as htmlmod
 import logging
+import re
 import time
 
+import httpx
 from telegram import Bot, InlineKeyboardButton, InlineKeyboardMarkup, LinkPreviewOptions
 from telegram.constants import ParseMode
-from telegram.error import BadRequest, Forbidden, RetryAfter, TelegramError
+from telegram.error import BadRequest, Forbidden, NetworkError, RetryAfter, TelegramError, TimedOut
 
 from app.categories import TOPIC_ICONS, topic_key, topic_name
 from app.config import Settings
 from app.db import Database, VacancyRow
 from app.render import post_buttons
 from app.sources.hh_api import SOURCE as HH_SOURCE
+from app.sources.telegram_web import HEADERS as TG_WEB_HEADERS
 
 log = logging.getLogger(__name__)
 
 NO_PREVIEW = LinkPreviewOptions(is_disabled=True)
 MAX_PUBLISH_ATTEMPTS = 5
 TG_LIMIT = 4096
+# Kanalga yuborishda javob kelmadi (TimedOut): xabar yetgan bo'lishi ham mumkin. Keyingi urinish avval
+# t.me/s/<kanal> dan shu postni qidiradi va topsa uni qabul qiladi, aks holda qayta yuboradi.
+UNCERTAIN_PREFIX = "kanalga yuborish noaniq: "
+UNCERTAIN_MIN_DELAY = 90   # t.me/s yangilanishi uchun vaqt
 
 
 def retry_after_seconds(e: RetryAfter) -> float:
@@ -129,6 +136,43 @@ async def _retract_late(bot: Bot, s: Settings, v: VacancyRow):
         log.warning("Vakansiya #%s joylash paytida bekor qilindi, postlar olib tashlandi: %s", v.id, res)
 
 
+def _plain(html_text: str) -> str:
+    """Taqqoslash uchun: teglarsiz, entity'larsiz, bo'shliqlarsiz, kichik harf."""
+    t = re.sub(r"<[^>]+>", "", re.sub(r"<br\s*/?>", "\n", html_text or ""))
+    return re.sub(r"\s+", "", htmlmod.unescape(t)).lower()
+
+
+async def fetch_channel_page(username: str) -> str:
+    """t.me/s/<kanal> ning oxirgi sahifasi (testlarda almashtiriladi)."""
+    async with httpx.AsyncClient(timeout=15, headers=TG_WEB_HEADERS, follow_redirects=True) as c:
+        r = await c.get(f"https://t.me/s/{username}")
+        r.raise_for_status()
+        return r.text
+
+
+async def find_lost_channel_post(db: Database, s: Settings, v: VacancyRow) -> int | None:
+    """Javobi yo'qolgan yuborish: kanalning oxirgi postlari orasidan shu vakansiya matnini qidiradi.
+    Topilsa message_id, topilmasa None. Sahifani olib bo'lmasa NetworkError (ko'r-ko'rona qayta yubormaymiz)."""
+    if not s.channel_username:
+        return None
+    try:
+        page = await fetch_channel_page(s.channel_username)
+    except Exception as e:
+        raise NetworkError(f"t.me/s/{s.channel_username} tekshirib bo'lmadi: {e}") from e
+    want = _plain(v.html)[:300]
+    if not want:
+        return None
+    marker = f'data-post="{s.channel_username}/'
+    for chunk in page.split(marker)[1:]:
+        mid_s = chunk.split('"', 1)[0]
+        if not mid_s.isdigit():
+            continue
+        m = re.search(r'tgme_widget_message_text[^>]*>(.*?)</div>', chunk, re.S)
+        if m and want in _plain(m.group(1)) and not db.channel_msg_taken(int(mid_s), exclude_id=v.id):
+            return int(mid_s)
+    return None
+
+
 async def publish_one(bot: Bot, db: Database, s: Settings, v: VacancyRow) -> bool:
     """Kanal, keyin guruh topigi. Har yuborishdan keyin ID darhol saqlanadi.
     Har yuborishdan oldin holat qayta tekshiriladi; joylash paytida bekor qilinsa chiqqan post o'chiriladi
@@ -137,7 +181,14 @@ async def publish_one(bot: Bot, db: Database, s: Settings, v: VacancyRow) -> boo
     if v.channel_msg_id is None:
         if not _still_approved(db, v, "kanal"):
             return False
-        mid = await send_html(bot, s.channel_id, v.html, reply_markup=kb)
+        mid = None
+        if (v.reason or "").startswith(UNCERTAIN_PREFIX):
+            mid = await find_lost_channel_post(db, s, v)
+            if mid:
+                log.warning("Vakansiya #%s: oldingi yuborish aslida yetgan ekan (kanal post %s), qayta yuborilmadi",
+                            v.id, mid)
+        if mid is None:
+            mid = await send_html(bot, s.channel_id, v.html, reply_markup=kb)
         db.update_vacancy(v.id, channel_msg_id=mid)
         v.channel_msg_id = mid
         await asyncio.sleep(s.publish_delay_seconds)
@@ -193,6 +244,11 @@ async def publish_due(bot: Bot, db: Database, s: Settings, now: float | None = N
             if db.vacancy_status(v.id) != "approved":   # shu orada bekor qilingan: holatini buzmaymiz
                 await _retract_late(bot, s, v)
                 continue
+            # kanalga yuborishning natijasi noma'lum: belgini saqlaymiz, keyingi urinish avval kanalni tekshiradi
+            unsure = not v.channel_msg_id and (isinstance(e, TimedOut)
+                                                or (v.reason or "").startswith(UNCERTAIN_PREFIX))
+            reason = (UNCERTAIN_PREFIX + str(e))[:300] if unsure else str(e)
+            delay = max(60 * attempts, UNCERTAIN_MIN_DELAY) if unsure else 60 * attempts
             if attempts >= MAX_PUBLISH_ATTEMPTS and v.channel_msg_id and db.mark_published(
                     v.id, v.data, v.item_source, reason=(GROUP_FAILED_PREFIX + str(e))[:300]):
                 # kanalda turibdi: yopish, hisobot va obunalar uchun published; guruh xatosi reason'da
@@ -201,13 +257,47 @@ async def publish_due(bot: Bot, db: Database, s: Settings, now: float | None = N
                 if v.submitter_id:
                     await notify_owner_published(bot, s, v)
             elif attempts >= MAX_PUBLISH_ATTEMPTS:
-                if db.set_vacancy_status_if(v.id, "approved", "publish_failed", reason=str(e)):
+                if db.set_vacancy_status_if(v.id, "approved", "publish_failed", reason=reason):
                     db.update_vacancy(v.id, attempts=attempts)
                 log.error("Vakansiya #%s joylanmadi (%s marta): %s", v.id, attempts, e)
             else:
-                db.update_vacancy(v.id, attempts=attempts, next_attempt_at=time.time() + 60 * attempts, reason=str(e))
+                db.update_vacancy(v.id, attempts=attempts, next_attempt_at=time.time() + delay, reason=reason)
                 log.warning("Vakansiya #%s joylashda xato, keyinroq qayta: %s", v.id, e)
     return n
+
+
+STALE_MODERATION = 12 * 3600
+MOD_REMIND_EVERY = 24 * 3600
+MOD_REMIND_META = "mod_reminder_at"
+
+
+async def remind_stale_moderation(bot: Bot, db: Database, s: Settings, now: float | None = None) -> bool:
+    """12 soatdan ko'p kutayotgan e'lon bo'lsa, moderatorlarga kuniga bir marta eslatadi."""
+    now = now or time.time()
+    try:
+        last = float(db.get_meta(MOD_REMIND_META) or 0)
+    except ValueError:
+        last = 0.0
+    if now - last < MOD_REMIND_EVERY:
+        return False
+    stale = [v for v in db.pending_moderation_rows(limit=100) if now - (v.created_at or now) >= STALE_MODERATION]
+    if not stale:
+        return False
+    hours = int((now - stale[0].created_at) // 3600)
+    text = (f"⏳ <b>Moderatsiyada {len(stale)} ta e'lon kutib qoldi</b>\n"
+            f"Eng eskisi #{stale[0].id}, {hours} soatdan beri.\n\n"
+            "Ko'rish va kartani qayta olish: /navbat")
+    chats = s.moderation_chat_ids or ([s.admin_chat_id] if s.admin_chat_id else [])
+    sent = 0
+    for chat in chats:
+        try:
+            await send_html(bot, chat, text)
+            sent += 1
+        except TelegramError as e:
+            log.warning("Moderatsiya eslatmasi yuborilmadi (%s): %s", chat, e)
+    if sent:
+        db.set_meta(MOD_REMIND_META, str(now))
+    return bool(sent)
 
 
 # ---------------- moderatsiya ----------------

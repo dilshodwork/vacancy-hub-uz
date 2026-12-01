@@ -5,6 +5,7 @@ import time
 from datetime import date, datetime, timezone
 from types import SimpleNamespace as NS
 
+import httpx
 import pytest
 from telegram.error import BadRequest, NetworkError
 
@@ -524,3 +525,108 @@ def test_reject_pending_by_submitter(db):
     st = {v: db.vacancy_status(v) for v in (p, a, live, pub, other)}
     assert st == {p: "rejected", a: "rejected", live: "approved", pub: "published", other: "pending_moderation"}
     assert db.reject_pending_by_submitter(555, "bloklandi") == []
+
+
+# ================================================================ 11. javobi yo'qolgan kanal yuborishi
+
+def _lost_reply_bot(db):
+    """Kanalga xabar YETADI, lekin javob o'rniga TimedOut keladi (bir marta)."""
+    from telegram.error import TimedOut
+    bot, state = Bot(), {"done": False}
+
+    def boom(chat):
+        if chat == "@kanal" and not state["done"]:
+            state["done"] = True
+            raise TimedOut()
+    bot.on_send = boom
+    return bot
+
+
+def _page(mid, html):
+    return (f'<div class="tgme_widget_message" data-post="vacancyhub_uz/{mid}">'
+            f'<div class="tgme_widget_message_text js-message_text" dir="auto">{html}</div></div>')
+
+
+async def test_timed_out_channel_send_is_not_blindly_resent(db, monkeypatch):
+    from app import publisher
+    vid = approved(db, title="Kassir")
+    db.update_vacancy(vid, html="<b>Kassir</b>\nSavdo markazi\n\n<b>Maosh:</b> 5 000 000 so'm")
+    bot = _lost_reply_bot(db)
+    await publish_due(bot, db, settings())
+    v = db.get_vacancy(vid)
+    assert v.channel_msg_id is None and v.reason.startswith(publisher.UNCERTAIN_PREFIX)
+    nxt = db.conn.execute("SELECT next_attempt_at FROM vacancies WHERE id=?", (vid,)).fetchone()[0]
+    assert nxt >= time.time() + publisher.UNCERTAIN_MIN_DELAY - 5
+    lost_mid = bot._mid
+
+    async def page(username):
+        assert username == "vacancyhub_uz"
+        return _page(lost_mid - 1, "<b>Boshqa</b>") + _page(lost_mid, "<b>Kassir</b><br/>Savdo markazi<br/><br/>"
+                                                                       "<b>Maosh:</b> 5 000 000 so&#39;m")
+    monkeypatch.setattr(publisher, "fetch_channel_page", page)
+    db.update_vacancy(vid, next_attempt_at=None)
+    assert await publish_due(bot, db, settings()) == 1
+    v = db.get_vacancy(vid)
+    assert v.status == "published" and v.channel_msg_id == lost_mid
+    assert [c for c, *_ in bot.sent].count("@kanal") == 1          # kanalga qayta yuborilmadi
+    assert [c for c, *_ in bot.sent].count("-1001") == 1
+
+
+async def test_timed_out_channel_send_resent_when_not_in_channel(db, monkeypatch):
+    from app import publisher
+    vid = approved(db, title="Oshpaz")
+    bot = Bot()
+    from telegram.error import TimedOut
+    bot.fail["@kanal"] = (TimedOut(), 1)                             # xabar umuman yetmagan
+    await publish_due(bot, db, settings())
+
+    async def page(username):
+        return _page(90, "<b>Boshqa vakansiya</b>")
+    monkeypatch.setattr(publisher, "fetch_channel_page", page)
+    db.update_vacancy(vid, next_attempt_at=None)
+    assert await publish_due(bot, db, settings()) == 1
+    assert [c for c, *_ in bot.sent].count("@kanal") == 1
+    assert db.get_vacancy(vid).status == "published"
+
+
+async def test_uncertain_send_waits_when_channel_page_unavailable(db, monkeypatch):
+    from app import publisher
+    vid = approved(db, title="Haydovchi")
+    db.update_vacancy(vid, reason=publisher.UNCERTAIN_PREFIX + "Timed out")
+
+    async def page(username):
+        raise httpx.ConnectError("yo'q")
+    monkeypatch.setattr(publisher, "fetch_channel_page", page)
+    bot = Bot()
+    await publish_due(bot, db, settings())
+    v = db.get_vacancy(vid)
+    assert bot.sent == [] and v.status == "approved"
+    assert v.reason.startswith(publisher.UNCERTAIN_PREFIX)           # belgi saqlandi, keyin yana tekshiradi
+
+
+def test_channel_msg_taken(db):
+    a, b = approved(db), approved(db, title="Kassir")
+    db.update_vacancy(a, channel_msg_id=77)
+    assert db.channel_msg_taken(77, exclude_id=b) and not db.channel_msg_taken(77, exclude_id=a)
+    assert not db.channel_msg_taken(78)
+
+
+# ================================================================ 12 soatlik moderatsiya eslatmasi
+
+async def test_stale_moderation_reminder_once_a_day(db):
+    from app.publisher import STALE_MODERATION, remind_stale_moderation
+    s, bot = settings(moderation_chat_ids=[1, 2]), Bot()
+    pending(db)
+    assert await remind_stale_moderation(bot, db, s, now=NOW + 3600) is False      # hali 12 soat emas
+    assert await remind_stale_moderation(bot, db, s, now=NOW + STALE_MODERATION + 60) is True
+    assert [c for c, *_ in bot.sent] == [1, 2] and "/navbat" in bot.sent[0][2] and "1 ta" in bot.sent[0][2]
+    assert await remind_stale_moderation(bot, db, s, now=NOW + STALE_MODERATION + 7200) is False   # kuniga bir
+    assert await remind_stale_moderation(bot, db, s, now=NOW + STALE_MODERATION + DAY + 120) is True
+    assert len(bot.sent) == 4
+
+
+async def test_stale_moderation_reminder_silent_when_queue_empty(db):
+    from app.publisher import remind_stale_moderation
+    bot = Bot()
+    assert await remind_stale_moderation(bot, db, settings(), now=NOW + DAY) is False
+    assert bot.sent == []

@@ -833,6 +833,11 @@ class Database:
             "ORDER BY v.created_at, v.id LIMIT ?", (limit,)).fetchall()
         return [self._vac(r) for r in rows]
 
+    def channel_msg_taken(self, mid: int, exclude_id: int | None = None) -> bool:
+        """Shu kanal message_id boshqa vakansiyaga yozilganmi (javobi yo'qolgan postni qabul qilishdan oldin)."""
+        return self.conn.execute("SELECT 1 FROM vacancies WHERE channel_msg_id=? AND id!=? LIMIT 1",
+                                 (mid, exclude_id if exclude_id is not None else -1)).fetchone() is not None
+
     def reset_moderation_msg(self, vid: int) -> bool:
         """Kartochkani qayta yuborish uchun: moderation_msg=NULL (va kutish vaqtlari), shunda
         send_moderation_due uni hamma moderatorga yangidan yuboradi. Faqat pending bo'lsa; True = o'zgardi."""
