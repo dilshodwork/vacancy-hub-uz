@@ -450,7 +450,9 @@ async def test_owner_close_requires_confirmation(db):
     assert buttons(q.edits[-1][1]) == [f"cls:ask:{vid}"]
     q = Query(log, u, f"cls:yes:{vid}")
     await h(NS(callback_query=q), NS(bot=bot))
-    assert bot.deleted == [(CH, 45), (GR, 80)] and db.get_vacancy(vid).status == "closed"
+    assert [d for d in bot.deleted if d[0] in (CH, GR)] == [(CH, 45), (GR, 80)]
+    assert db.get_vacancy(vid).status == "closed"
+    assert [d for d in bot.deleted if d[0] == 555] != []                       # «⏳ o'chirilmoqda» xabari o'chdi
     text = q.edits[-1][0]
     assert "Yopildi" in text and "Manba" not in text and "O'chirish" not in text and q.edits[-1][1] is None
     other = Query(log, user(999), f"cls:ask:{vid}")                           # begona odam

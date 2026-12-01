@@ -12,6 +12,7 @@ from telegram.ext import (Application, CallbackQueryHandler, ChatMemberHandler, 
 
 from app.config import Settings
 from app.db import Database
+from app.busy import busy
 from app.publisher import apply_moderation, moderation_copies, retract_detail
 from app import closing, newusers, owner, reports, sources_admin
 from app.bot_public import Public, notify_rejected
@@ -325,16 +326,17 @@ def build_application(s: Settings, db: Database) -> Application:
                     + (VAC_LABELS.get(v.status, v.status) if v else "topilmadi"))
         await q.answer(note if not changed else "Bajarildi")
         if changed and action in ("no", "ban"):
-            submitter = db.submitter_of(vid)
-            if submitter and action == "ban":
-                db.set_banned(submitter)
-                others = db.reject_pending_by_submitter(submitter, "bloklandi")
-                note += ". Foydalanuvchi bloklandi"
-                if others:
-                    note += f", yana {len(others)} ta e'lon rad etildi"
-                for other in others:
-                    await strip_cards(ctx.bot, other, "Foydalanuvchi bloklandi, bu e'lon rad etildi")
-            await notify_rejected(ctx.bot, db, vid, action == "ban", s.support_username)
+            async with busy(ctx.bot, q.message.chat.id if q.message else None):
+                submitter = db.submitter_of(vid)
+                if submitter and action == "ban":
+                    db.set_banned(submitter)
+                    others = db.reject_pending_by_submitter(submitter, "bloklandi")
+                    note += ". Foydalanuvchi bloklandi"
+                    if others:
+                        note += f", yana {len(others)} ta e'lon rad etildi"
+                    for other in others:
+                        await strip_cards(ctx.bot, other, "Foydalanuvchi bloklandi, bu e'lon rad etildi")
+                await notify_rejected(ctx.bot, db, vid, action == "ban", s.support_username)
         try:
             await q.edit_message_reply_markup(reply_markup=None)
             m = q.message
@@ -366,8 +368,10 @@ def build_application(s: Settings, db: Database) -> Application:
             return
         kind = (msg.text or "").split()[0].lstrip("/").split("@")[0]
         p = reports.preview_period(kind, s)
-        async with httpx.AsyncClient(follow_redirects=False) as client:
-            text, _ = await reports.build(ctx.bot, db, s, p, client)
+        label = {"daily": "Kunlik", "weekly": "Haftalik", "monthly": "Oylik"}.get(kind, "Oraliq")
+        async with busy(ctx.bot, msg.chat_id, f"⏳ {label} hisobot tayyorlanmoqda…"):
+            async with httpx.AsyncClient(follow_redirects=False) as client:
+                text, _ = await reports.build(ctx.bot, db, s, p, client)
         await msg.reply_text(text, parse_mode=ParseMode.HTML, link_preview_options=NO_PREVIEW)
 
     async def group_username(bot) -> str | None:
@@ -458,7 +462,12 @@ def build_application(s: Settings, db: Database) -> Application:
             await edit_or_ignore(q, closing.confirm_text(db, v), closing.confirm_keyboard(vid))
             return
         await q.answer("O'chiryapman...")
-        res = await retract_detail(ctx.bot, s, v)
+        try:   # natija chiqquncha kartada jarayon ko'rinsin
+            await q.edit_message_reply_markup(reply_markup=None)
+        except TelegramError:
+            pass
+        async with busy(ctx.bot, q.message.chat.id if q.message else None, "⏳ Post kanal va guruhdan o'chirilmoqda…"):
+            res = await retract_detail(ctx.bot, s, v)
         ok = "failed" not in res.values()
         changed = False
         if ok:

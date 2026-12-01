@@ -1,4 +1,5 @@
-"""Egasini (HR, kanal egasi) bir martalik tanib olish va admin qilish.
+"""Diyorbekni (HR) bir martalik tanib olish va ADMIN qilish. Kanal, guruh va botning egasi Dilshod
+bo'lib qoladi (2026-12-01 qarori): egalik hech kimga o'tkazilmaydi.
 
 OWNER_USERNAME (masalan ClayMrx) botga birinchi marta yozganda yoki /start bosganda:
   - uning Telegram ID'si saqlanadi (meta owner_id) va username bo'yicha tekshiruv butunlay o'chadi
@@ -6,7 +7,7 @@ OWNER_USERNAME (masalan ClayMrx) botga birinchi marta yozganda yoki /start bosga
   - botda admin bo'ladi: moderatsiya, hisobotlar, monitoring, admin buyruqlari (meta extra_admin_ids);
   - kanal va guruhda admin qilinadi (botda "Yangi admin qo'shish" huquqi bo'lsa). Bo'lmasa yoki u hali a'zo
     bo'lmasa, retry_promotion 7 kun davomida qayta urinadi.
-Kanal/guruh/bot EGALIGINI o'tkazish Bot API'da yo'q: buni egasi Telegram ilovasida qiladi.
+U "Yangi admin qo'shish" huquqini olmaydi (can_promote_members=False). Nomdagi "owner" tarixiy: bu rol egalik emas.
 """
 from __future__ import annotations
 

@@ -241,9 +241,15 @@ async def handle_add(msg, db: Database, s: Settings, by: str, text: str, delay: 
     """Admin yuborgan kanal nomlarini tekshirib qo'shadi va natijani yozadi (alohida vazifada ishlaydi)."""
     from telegram import LinkPreviewOptions
     from telegram.constants import ParseMode
-    await msg.reply_text("Tekshiryapman...")
-    async with httpx.AsyncClient(follow_redirects=False) as client:
-        res = await add_many(db, s, client, text, by, delay=delay)
+    from app.busy import busy
+    try:
+        bot = msg.get_bot()
+    except Exception:   # testlardagi soxta xabar
+        bot = None
+    chat_id = getattr(getattr(msg, "chat", None), "id", None)
+    async with busy(bot, chat_id, "⏳ Kanallar tekshirilmoqda…"):
+        async with httpx.AsyncClient(follow_redirects=False) as client:
+            res = await add_many(db, s, client, text, by, delay=delay)
     await msg.reply_text(res, link_preview_options=LinkPreviewOptions(is_disabled=True))
     await msg.reply_text(list_text(db, s), parse_mode=ParseMode.HTML, reply_markup=list_keyboard(db),
                          link_preview_options=LinkPreviewOptions(is_disabled=True))

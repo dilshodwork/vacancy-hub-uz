@@ -609,25 +609,20 @@ bilan chiqadi va bot ishga tushmaydi.
 | Hetzner yoki O'zbekistondagi hosting | ≈ $4–5/oy | eng xotirjam variant |
 
 Tekin server beqaror bo'lsa, pullik VPS'ga o'tiladi (kod o'zgarmaydi, Docker bilan ko'chirish oson).
-Server **asl ega nomida** ochilgani ma'qul (§14).
+Server Dilshodning akkauntida qoladi (§14).
 
 ---
 
-## 14. Akkauntlar va egalikni o'tkazish
+## 14. Akkauntlar va egalik
 
-Kanal, guruh va bot hozir buyurtmachining (loyiha quruvchisining) akkauntidan ochiladi,
-keyin **asl egaga (HR)** o'tkaziladi:
+**Qaror (2026-12-01):** kanal, guruh va bot egasi Dilshod bo'lib qoladi. Egalik hech kimga
+o'tkazilmaydi. Diyorbek (HR, @ClayMrx) kanal, guruh va botda faqat **admin**:
 
-- **Kanal va guruh.** Yangi egani admin qilib, barcha huquqlarni berish → "Egalikni o'tkazish".
-  Talab: o'tkazuvchi akkauntda **ikki bosqichli tasdiqlash (2FA)** yoqilganiga **kamida 7 kun**
-  bo'lgan bo'lishi kerak. → **2FA ni hoziroq yoqish kerak.** O'tkazgandan keyin kanal va
-  guruh ID'si o'zgarmaydi, bot ishlayveradi.
-- **Bot.** @BotFather → `/mybots` → bot → Transfer Ownership (2FA talab qilinishi mumkin).
-  O'tkazgandan keyin yangi ega **tokenni yangilashi** (Revoke) va yangi tokenni `.env` ga
-  qo'yishi kerak.
-- **Moderatsiya.** Asl egani `ADMIN_IDS` ga qo'shish kerak. U botga `/start` yozishi shart.
-- **Claude API kaliti va server.** Iloji bo'lsa, **boshidanoq asl ega nomida** ochiladi
-  (to'lov uning kartasidan bo'ladi). API hisobini keyin o'tkazish noqulay.
+- **Botda:** moderatsiya kartalari, hisobotlar, monitoring ogohlantirishlari, admin buyruqlari.
+  Bot uni birinchi /start da tanib, Telegram ID'sini saqlaydi (`OWNER_USERNAME`, app/owner.py).
+- **Kanal va guruhda:** postlarni boshqarish, o'chirish, pin, topiklar. **Yangi admin qo'shish
+  huquqi yo'q** (`can_promote_members=False`).
+- BotFather egaligi, bot tokeni va server Dilshodda qoladi.
 
 ---
 
@@ -661,14 +656,14 @@ keyin **asl egaga (HR)** o'tkaziladi:
 
 ### 17.1 Kerakli narsalar (ishga tushirish uchun)
 
-- [ ] **Telegram akkauntda 2FA yoqish** (egalikni o'tkazish uchun 7 kun kutish kerak, shuning uchun darhol).
+- [x] Egalik o'tkazilmaydi (§14), 2FA faqat xavfsizlik uchun.
 - [ ] **@BotFather'da bot yaratish**, tokenni olish.
 - [ ] **HR kanalini ochish**, botni "Xabar joylash" huquqi bilan admin qilish.
 - [ ] **Topikli guruh ochish** (Sozlamalar → Topics yoqish). Botni "Xabar yuborish" va
       "Topiklarni boshqarish" huquqlari bilan admin qilish. A'zolarning yozishini o'chirish.
       Guruh ID'sini (`-100...`) aniqlash.
 - [ ] **HR (va o'zining) Telegram ID'lari** (@userinfobot). Botga `/start` yozish.
-- [ ] **console.anthropic.com da API kaliti** (iloji bo'lsa, asl ega nomidan) va $5–10 balans.
+- [ ] **console.anthropic.com da API kaliti** va $5–10 balans.
 - [ ] **Server tanlash va ochish** (tavsiya: Google Cloud e2-micro, iloji bo'lsa ega nomida).
 - [ ] **Har xil kanallardan 20–30 ta haqiqiy post namunasi** (AI aniqligini sinash uchun,
       ayniqsa bir nechta lavozimli va ruscha/inglizcha postlar).
